@@ -13,9 +13,14 @@ or a Bottles bottle).
 
 ## Running
 
-On NixOS / with Nix:
+On NixOS / with Nix (flake; tests run during the build):
 
-    nix run /path/to/linstruct -- "My game.capx"
+    git clone https://github.com/Gibekkk/linstruct && cd linstruct
+    nix run . -- "My game.capx"
+
+or install it (adds a "Linstruct" menu entry) from a NixOS / home-manager
+flake by adding the input `linstruct.url = "github:Gibekkk/linstruct";` and
+`linstruct.packages.${system}.default` to your packages.
 
 Elsewhere (Python ≥ 3.11):
 
