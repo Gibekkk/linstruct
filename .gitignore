@@ -1,0 +1,9 @@
+.deps/
+__pycache__/
+*.pyc
+# your own projects / Construct 2 files used for testing: never commit
+samples/
+c2-reference/
+tests/fixtures/*.capx
+*.bak
+result
