@@ -37,6 +37,7 @@
           nativeCheckInputs = [ pkgs.python3Packages.pyside6 ];
           checkPhase = ''
             runHook preCheck
+            export HOME=$(mktemp -d) QT_QPA_PLATFORM=offscreen
             python -m unittest discover -s tests
             runHook postCheck
           '';
@@ -46,7 +47,7 @@
       });
 
       apps = forAll (pkgs: {
-        default = { type = "app"; program = "${self.packages.${pkgs.system}.linstruct}/bin/linstruct"; };
+        default = { type = "app"; program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.linstruct}/bin/linstruct"; };
       });
     };
 }
