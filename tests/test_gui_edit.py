@@ -216,5 +216,73 @@ class GuiEdit(unittest.TestCase):
             self.assertFalse(it.flags() & __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.ItemIsEnabled)
 
 
+    def test_image_editor(self):
+        from PySide6.QtCore import QPoint, QRect
+        from PySide6.QtGui import QColor, QImage
+        from linstruct.model import edit as E
+        from linstruct.ui.image_editor import ImageEditor
+        saved = []
+        ed = ImageEditor(E.placeholder_png(10, 8), "test", saved.append, self.w)
+        c = ed.canvas
+        ed.set_colour(QColor(255, 0, 0))
+        ed.push_undo()
+        ed.tool = "pencil"
+        c._stroke(QPoint(1, 1), QPoint(4, 1))
+        self.assertEqual(ed.img.pixelColor(3, 1), QColor(255, 0, 0))
+        ed.undo()
+        self.assertNotEqual(ed.img.pixelColor(3, 1), QColor(255, 0, 0))
+        ed.redo()
+        self.assertEqual(ed.img.pixelColor(3, 1), QColor(255, 0, 0))
+        ed.set_colour(QColor(0, 255, 0))
+        ed.push_undo()
+        c._flood(QPoint(5, 5))                       # the inside of the placeholder
+        self.assertEqual(ed.img.pixelColor(5, 5), QColor(0, 255, 0))
+        self.assertNotEqual(ed.img.pixelColor(0, 0), QColor(0, 255, 0))   # border untouched
+        c.selection = QRect(2, 2, 3, 3)
+        ed.crop()
+        self.assertEqual((ed.img.width(), ed.img.height()), (3, 3))
+        ed.transform("cw")
+        img = QImage(ed.img)
+        ed.transform("h")
+        self.assertEqual(ed.img.pixelColor(0, 0), img.pixelColor(2, 0))
+        ed.save()
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(E.png_size(saved[0]), (3, 3))
+        # saving into the project is one undo step
+        self.edit(lambda: E.set_texture(self.c2, "Ground", saved[0]))
+        self.assertEqual(E.png_size(self.w.ctx.proj.files["Textures/Ground.png"]), (3, 3))
+        self.w.ctx.undo.undo()
+        self.pump()
+        self.assertNotEqual(E.png_size(self.w.ctx.proj.files["Textures/Ground.png"]), (3, 3))
+
+    def test_effects_and_container_dialogs(self):
+        from linstruct.model import edit as E
+        from linstruct.model.aces import parse_effect_xml
+        from linstruct.ui.editors import ContainerDialog, EffectsDialog
+        from test_edit import GLOW_XML
+        if not self.w.catalog:
+            self.w.ctx.catalog = self.w.catalog
+        self.w.ctx.catalog.effects["glowtest"] = parse_effect_xml(GLOW_XML)
+        self.edit(lambda: E.add_effect(self.c2, self.w.ctx.catalog, "Player", "glowtest"))
+        d = EffectsDialog(self.w.ctx, "Player", self.w)
+        self.assertEqual(d.list.count(), 1)
+        inst = next(i for i in self.c2.layout("Level 1").all_instances() if i.type == "Player")
+        self.w.props.show_target(inst)
+        self.pump()
+        labels = [r.label for r in self.w.props.rows]
+        self.assertIn("Glowtest", labels)
+        self.assertIn("Fallback", labels)
+        cd = ContainerDialog(self.w.ctx, "Player", self.w)
+        for i in range(cd.list.count()):
+            if cd.list.item(i).data(0x0100) == "Score":
+                cd.list.item(i).setCheckState(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.Checked)
+        cd.accept()
+        self.pump()
+        self.assertEqual(sorted(E.container_of(self.c2, "Score")), ["Player", "Score"])
+        self.w.props.show_target(self.c2.object_type("Player"))
+        self.pump()
+        self.assertTrue(any(r.label == "Container" and r.value == "Score" for r in self.w.props.rows))
+
+
 if __name__ == "__main__":
     unittest.main()

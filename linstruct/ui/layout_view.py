@@ -647,31 +647,12 @@ class LayoutView(QGraphicsView):
             QMessageBox.information(self, "Add instance", f"'{type_name}' is a single global object: it is "
                                     "available everywhere and has no instances to place.")
             return
-        try:
-            el = E.new_instance(self.ctx.c2, self.ctx.catalog, type_name, x, y)
-        except E.EditError as err:
-            QMessageBox.warning(self, "Add instance", str(err))
-            return
-        if el.find("world") is None:              # non-world object: belongs to the layout itself
-            parent = self.layout.el.find("nonworld-instances")
-            if parent is None:
-                from .editors import do_edit
-                do_edit(self.ctx, self, f"Add {type_name}",
-                        lambda: E.place_instance(self.ctx.c2, self.ctx.catalog, self.layout.name, None, type_name, x, y))
-                return
-            self.ctx.undo.push(InsertElement(self.ctx, self.layout.rel, parent, el, label=f"Add {type_name}"))
-            return
-        layers = self.layout.layers()
-        layer = next((l for l in layers if l.name == self.current_layer), layers[-1] if layers else None)
-        if layer is None:
-            return
-        parent = layer.el.find("instances")
-        if parent is None:
-            parent = ET.Element("instances")
-            eff = layer.el.find("effects")
-            layer.el.insert(list(layer.el).index(eff) if eff is not None else len(layer.el), parent)
-        self._select_after_rebuild = {int(el.get("uid"))}
-        self.ctx.undo.push(InsertElement(self.ctx, self.layout.rel, parent, el, label=f"Add {type_name}"))
+        from .editors import do_edit
+        uid = do_edit(self.ctx, self, f"Add {type_name}",       # with its container, if it has one
+                      lambda: E.place_instance(self.ctx.c2, self.ctx.catalog, self.layout.name, self.current_layer,
+                                               type_name, x, y))
+        if uid is not None:
+            self._select_after_rebuild = {uid}
 
     def set_layer_locked(self, name: str, locked: bool) -> None:
         (self.locked_layers.add if locked else self.locked_layers.discard)(name)

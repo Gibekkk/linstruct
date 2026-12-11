@@ -401,6 +401,7 @@ class PropertiesView(QTreeWidget):
             self._plugin_rows(g, inst, rel, props, defs, pid)
         self._instance_variable_rows(inst, rel)
         self._behavior_rows(inst, rel)
+        self._effect_rows(inst, rel)
         if ot is not None:
             self._objtype_rows(ot, "Object type properties")
 
@@ -488,7 +489,7 @@ class PropertiesView(QTreeWidget):
         if name == "Animations":
             return "Edit", lambda: a.edit_animations(t)
         if name == "Image":
-            return "Edit", lambda: a.replace_texture(t)
+            return "Edit", lambda: a.edit_texture(t)
         if name == "Size":
             return "Make 1:1", lambda: self._make_original_size(inst.layout.rel, inst.uid)
         return None
@@ -577,6 +578,33 @@ class PropertiesView(QTreeWidget):
             g = self._group("Behaviors")
             self._link(g, "Behaviors", "Add / edit", lambda: self.actions.edit_behaviors(inst.type))
 
+    def _effect_rows(self, inst: Instance, rel: str) -> None:
+        names = E.effect_names(self.ctx.c2, inst.type)
+        if not names and inst.el.find("effect-fallback") is None:
+            return
+        g = self._group("Effects")
+        effects = getattr(self.ctx.catalog, "effects", {}) or {}
+        t = E.type_el(self.ctx.c2, inst.type)
+        for et in (t.find("effects") if t is not None and t.find("effects") is not None else []):
+            e = et.find("effect")
+            d = effects.get(e.get("id", "")) if e is not None else None
+            ps = ", ".join(f"{p.name} {fmt_num(p.initial)}{'%' if p.type == 'percent' else ''}" for p in d.params) if d else ""
+            self._add(g, Row(et.get("name", ""), ps or (d.name if d else e.get("id", "") if e is not None else ""), "ro",
+                             tip="Initial parameters; change them at run time with 'Set effect parameter'"))
+        fb = inst.el.find("effect-fallback")
+        if fb is not None:
+            opts = ["Normal", "Additive", "XOR", "Copy", "Destination over", "Source in", "Destination in",
+                    "Source out", "Destination out", "Source atop", "Destination atop", "Destroy"]
+            try:
+                i = int(float(fb.text or 0))
+            except ValueError:
+                i = 0
+            self._add(g, Row("Fallback", opts[min(i, len(opts) - 1)], "combo", opts,
+                             lambda v: self._set(rel, inst.el, "effect-fallback", "effect fallback")(str(opts.index(v))),
+                             tip="Blend mode used when WebGL (and so the effects) isn't available"))
+        if self.actions is not None:
+            self._link(g, "Effects", "Add / edit", lambda: self.actions.edit_effects(inst.type))
+
     def _instances(self, insts: list[Instance]) -> None:
         g = self._group(f"{len(insts)} instances selected")
         types = sorted({i.type for i in insts})
@@ -613,11 +641,16 @@ class PropertiesView(QTreeWidget):
         n_beh = len(ot.behaviors())
         self._link(g, "Instance variables", f"Add / edit ({n_vars})", lambda: a.edit_variables(name))
         self._link(g, "Behaviors", f"Add / edit ({n_beh})", lambda: a.edit_behaviors(name))
+        n_fx = len(E.effect_names(self.ctx.c2, name))
+        self._link(g, "Effects", f"Add / edit ({n_fx})", lambda: a.edit_effects(name))
+        cont = E.container_of(self.ctx.c2, name)
+        self._link(g, "Container", ", ".join(c for c in cont if c != name) or "Add / edit", lambda: a.edit_container(name))
         if ot.animations():
             self._link(g, "Animations", f"Edit ({len(ot.animations())})", lambda: a.edit_animations(name))
         elif ot.el.find("texture") is not None:
-            self._link(g, "Image", "Replace…", lambda: a.replace_texture(name))
-            self._link(g, "", "Edit in image editor", lambda: a.edit_texture_externally(name))
+            self._link(g, "Image", "Edit…", lambda: a.edit_texture(name))
+            self._link(g, "", "Replace from file…", lambda: a.replace_texture(name))
+            self._link(g, "", "Edit in external editor", lambda: a.edit_texture_externally(name))
         fams = [f.name for f in self.ctx.c2.families() if name in f.members]
         self._add(g, Row("Families", ", ".join(fams) or "(none)", "ro"))
         self._link(g, "", "Add to a new family…", lambda: a.new_family([name]))
@@ -641,6 +674,7 @@ class PropertiesView(QTreeWidget):
         nb = len(list(fam.el.iter("behavior-type")))
         self._link(g, "Instance variables", f"Add / edit ({nv})", lambda: a.edit_variables(name))
         self._link(g, "Behaviors", f"Add / edit ({nb})", lambda: a.edit_behaviors(name))
+        self._link(g, "Effects", f"Add / edit ({len(E.effect_names(self.ctx.c2, name))})", lambda: a.edit_effects(name))
 
     # ---- layouts, layers, event sheets ----
     def _layout(self, lay: Layout) -> None:

@@ -126,9 +126,9 @@ def _child(parent: ET.Element, tag: str, order: list[str]) -> ET.Element:
     return el
 
 
-TYPE_ORDER = ["plugin", "instance-variables", "behaviors", "effects", "animation-folder", "texture"]
+TYPE_ORDER = ["plugin", "instance-variables", "behaviors", "container", "effects", "animation-folder", "texture"]
 FAMILY_ORDER = ["members", "instance-variables", "behaviors", "effects"]
-INSTANCE_ORDER = ["properties", "instance-variables", "behavior-instances", "effects", "blend-mode",
+INSTANCE_ORDER = ["properties", "instance-variables", "behavior-instances", "effect-instances", "blend-mode",
                   "effect-fallback", "world"]
 CAPROJ_ORDER = ["name", "description", "version", "author", "author-email", "author-website", "app-id",
                 "unique-id", "saved-with-version", "used-plugins", "used-behaviors", "used-effects",
@@ -597,6 +597,11 @@ def new_instance(c2: C2Project, cat: Catalog | None, type_name: str, x: float, y
         el.append(bi)
     if not is_world(cat, pid):
         return el
+    fx = t.find("effects")
+    if fx is not None and len(fx):
+        ei = ET.SubElement(el, "effect-instances")
+        for e in fx:
+            ET.SubElement(ei, "effect-instance", {"type": e.get("name", "")})
     if plugin_flags(cat, pid) & 1024 or pid in ("Sprite", "Text", "TiledBg"):
         ET.SubElement(el, "blend-mode").text = "0"
         ET.SubElement(el, "effect-fallback").text = "0"
@@ -628,13 +633,28 @@ def _var_default(vtype: str) -> str:
     return {"number": "0", "boolean": "false"}.get(vtype, "")
 
 
+def _initials(c2: C2Project) -> dict:
+    """Initial values typed in the variables dialog, for instances placed later. Construct 2's files
+    don't store them (new instances copy an existing one), so they only live for the session."""
+    if not hasattr(c2.proj, "var_initials"):
+        c2.proj.var_initials = {}
+    return c2.proj.var_initials
+
+
 def _instance_var_values(c2: C2Project, t: ET.Element) -> ET.Element:
     iv = ET.Element("instance-variables")
     owners = ([] if is_family(t) else families_of(c2, t.get("name", ""))) + [t]
+    hints = _initials(c2)
     for o in owners:
         ive = o.find("instance-variables")
         for v in (ive if ive is not None else []):
-            ET.SubElement(iv, v.get("name", "")).text = _var_default(v.get("type", "number"))
+            n, vt = v.get("name", ""), v.get("type", "number")
+            val = hints.get((o.get("name", "").lower(), n.lower()))
+            try:
+                val = _norm_value(vt, val) if val is not None else _var_default(vt)
+            except EditError:
+                val = _var_default(vt)
+            ET.SubElement(iv, n).text = val
     return iv
 
 
@@ -647,7 +667,13 @@ def place_instance(c2: C2Project, cat: Catalog | None, layout_name: str, layer_n
     if not layers:
         raise EditError(f"Layout '{layout_name}' has no layers.")
     layer = next((l for l in layers if l.name == layer_name), layers[-1])
-    inst = new_instance(c2, cat, type_name, x, y)
+    insts = new_instances(c2, cat, type_name, x, y)
+    for extra in insts[1:]:
+        if extra.find("world") is None:
+            _nonworld(lay).append(extra)
+        else:
+            layer.add_instance_element(extra)
+    inst = insts[0]
     if inst.find("world") is None:              # non-world objects (Array, Dictionary, ...)
         nw = lay.el.find("nonworld-instances")
         if nw is None:
@@ -659,6 +685,16 @@ def place_instance(c2: C2Project, cat: Catalog | None, layout_name: str, layer_n
     else:
         layer.add_instance_element(inst)
     return int(inst.get("uid"))
+
+
+def _nonworld(lay) -> ET.Element:
+    nw = lay.el.find("nonworld-instances")
+    if nw is None:
+        nw = ET.Element("nonworld-instances")
+        eff = lay.el.find("effects")
+        lay.el.insert(list(lay.el).index(eff) if eff is not None else len(lay.el), nw)
+    lay.touch()
+    return nw
 
 
 def rename_object(c2: C2Project, cat: Catalog | None, old: str, new: str) -> None:
@@ -740,14 +776,13 @@ def delete_object(c2: C2Project, cat: Catalog | None, name: str) -> None:
         for rel in [r for r in c2.proj.files if r.lower().startswith(f"animations/{low}/")
                     or r.lower() == f"textures/{low}.png"]:
             c2.proj.remove_file(rel)
-    for c in list(c2.root.iter("container")):
-        for ty in list(c):
-            if (ty.text or "").lower() == low:
-                c.remove(ty)
+    if not fam:
+        _leave_container(c2, name)
     parent = _parent(c2.root, t)
     if parent is not None:
         parent.remove(t)
     prune_used(c2)
+    prune_used_effects(c2)
     c2.proj.mark_dirty(c2.proj.caproj_name)
 
 
@@ -763,6 +798,8 @@ def clone_object(c2: C2Project, cat: Catalog | None, name: str, new: str | None 
     used = proj_sids(c2.proj)
     el = copy.deepcopy(t)
     el.set("name", new)
+    if el.find("container") is not None:          # the copy is not part of the original's container
+        el.remove(el.find("container"))
     for e in el.iter():
         if e.get("sid"):
             e.set("sid", _sid(c2, used))
@@ -935,6 +972,7 @@ def add_instance_variable(c2: C2Project, owner: str, name: str, vtype: str = "nu
     if name.lower() in _all_var_names(c2, t):
         raise EditError(f"'{owner}' already has an instance variable called '{name}'.")
     initial = _norm_value(vtype, initial)
+    _initials(c2)[(t.get("name", "").lower(), name.lower())] = initial
     ive = _child(t, "instance-variables", FAMILY_ORDER if is_family(t) else TYPE_ORDER)
     attrs = {"name": name, "sid": new_sid(c2.proj), "type": vtype}
     if comment:
@@ -987,6 +1025,7 @@ def edit_instance_variable(c2: C2Project, cat: Catalog | None, owner: str, name:
             c2.proj.mark_dirty(rel)
     if apply_initial and initial is not None:
         val = _norm_value(v.get("type", "number"), initial)
+        _initials(c2)[(t.get("name", "").lower(), name.lower())] = val
         for _, inst, rel in _owner_instances(c2, t):
             _set_inst_var(inst, name, val)
             c2.proj.mark_dirty(rel)
@@ -996,6 +1035,10 @@ def edit_instance_variable(c2: C2Project, cat: Catalog | None, owner: str, name:
             raise EditError(f"'{owner}' already has an instance variable called '{new_name}'.")
         _rename_member(c2, cat, t, name, new_name, "var")
         v.set("name", new_name)
+        hints = _initials(c2)
+        key = (t.get("name", "").lower(), name.lower())
+        if key in hints:
+            hints[(key[0], new_name.lower())] = hints.pop(key)
         for _, inst, rel in _owner_instances(c2, t):
             ive = inst.find("instance-variables")
             cur = ive.find(name) if ive is not None else None
@@ -1192,13 +1235,46 @@ def move_behavior(c2: C2Project, owner: str, name: str, delta: int) -> None:
         c2.proj.mark_dirty(c2.proj.caproj_name)
 
 
-# ---- effects ---------------------------------------------------------------------------------------------
+# ---- effects (WebGL shaders) -----------------------------------------------------------------------
 
-def add_effect(c2: C2Project, owner: str, effect_id: str, name: str | None = None) -> str:
+def _effect_def(cat: Catalog | None, effect_id: str):
+    return (getattr(cat, "effects", {}) or {}).get(effect_id) if cat is not None else None
+
+
+def _effect_owner_instances(c2: C2Project, t: ET.Element):
+    return [(inst, rel) for _, inst, rel in _owner_instances(c2, t) if inst.tag == "instance"]
+
+
+def _instance_effects(inst: ET.Element) -> ET.Element:
+    ei = inst.find("effect-instances")
+    if ei is None:
+        ei = ET.Element("effect-instances")
+        _insert_ordered(inst, ei, INSTANCE_ORDER)
+    for tag, val in (("blend-mode", "0"), ("effect-fallback", "0")):
+        if inst.find(tag) is None:
+            e = ET.Element(tag)
+            e.text = val
+            _insert_ordered(inst, e, INSTANCE_ORDER)
+    return ei
+
+
+def effect_names(c2: C2Project, owner: str) -> list[str]:
+    t = type_el(c2, owner)
+    fx = t.find("effects") if t is not None else None
+    return [e.get("name", "") for e in (fx if fx is not None else []) if e.tag == "effect-type"]
+
+
+def add_effect(c2: C2Project, cat: Catalog | None, owner: str, effect_id: str, name: str | None = None) -> str:
+    """Add an effect to an object type or family (and to all its instances), like C2's Effects dialog."""
     t = _var_owner(c2, owner)
+    d = _effect_def(cat, effect_id)
+    if not is_family(t) and cat is not None and plugin_of(t) and _addon(cat, "plugin", plugin_of(t)) is not None \
+            and not plugin_flags(cat, plugin_of(t)) & 1024:
+        raise EditError(f"{plugin_of(t)} objects can't have effects.")
     fx = _child(t, "effects", FAMILY_ORDER if is_family(t) else TYPE_ORDER)
     existing = {e.get("name", "").lower() for e in fx}
-    name = name or unique_name(existing, re.sub(r"[^A-Za-z0-9_]", "", effect_id.title()) or "Effect")
+    base = re.sub(r"[^A-Za-z0-9_]", "", (d.name if d else effect_id)) or "Effect"
+    name = name or unique_name(existing, base)
     check_name(name, "effect name")
     if name.lower() in existing:
         raise EditError(f"'{owner}' already has an effect called '{name}'.")
@@ -1206,21 +1282,171 @@ def add_effect(c2: C2Project, owner: str, effect_id: str, name: str | None = Non
     ET.SubElement(et, "effect", {"id": effect_id})
     ue = _child(c2.root, "used-effects", CAPROJ_ORDER)
     if not any(c.get("id") == effect_id for c in ue):
-        ET.SubElement(ue, "effect", {"id": effect_id}).text = effect_id
+        el = ET.Element("effect", {"author": "Scirra", "id": effect_id})
+        el.text = d.name if d else effect_id
+        for i, c in enumerate(ue):
+            if c.get("id", "") > effect_id:
+                ue.insert(i, el)
+                break
+        else:
+            ue.append(el)
+    for inst, rel in _effect_owner_instances(c2, t):
+        ET.SubElement(_instance_effects(inst), "effect-instance", {"type": name})
+        c2.proj.mark_dirty(rel)
     c2.proj.mark_dirty(c2.proj.caproj_name)
     return name
 
 
-def delete_effect(c2: C2Project, owner: str, name: str) -> None:
+def _effect_type_el(c2: C2Project, owner: str, name: str) -> tuple[ET.Element, ET.Element, ET.Element]:
     t = _var_owner(c2, owner)
     fx = t.find("effects")
     e = next((x for x in (fx if fx is not None else []) if x.get("name", "").lower() == name.lower()), None)
     if e is None:
         raise EditError(f"'{owner}' has no effect called '{name}'.")
+    return t, fx, e
+
+
+def prune_used_effects(c2: C2Project) -> None:
+    used = {e.get("id") for e in c2.root.iter("effect") if e.get("id") and _parent(c2.root, e) is not None
+            and _parent(c2.root, e).tag == "effect-type"}
+    ue = c2.root.find("used-effects")
+    for c in list(ue if ue is not None else []):
+        if c.get("id") not in used:
+            ue.remove(c)
+
+
+def delete_effect(c2: C2Project, owner: str, name: str) -> None:
+    t, fx, e = _effect_type_el(c2, owner, name)
+    name = e.get("name")
     fx.remove(e)
     if not len(fx):
         t.remove(fx)
+    for inst, rel in _effect_owner_instances(c2, t):
+        ei = inst.find("effect-instances")
+        for c in list(ei if ei is not None else []):
+            if c.get("type") == name:
+                ei.remove(c)
+                c2.proj.mark_dirty(rel)
+        if ei is not None and not len(ei):
+            inst.remove(ei)
+    prune_used_effects(c2)
     c2.proj.mark_dirty(c2.proj.caproj_name)
+
+
+def rename_effect(c2: C2Project, owner: str, old: str, new: str) -> None:
+    t, fx, e = _effect_type_el(c2, owner, old)
+    old = e.get("name")
+    new = check_name(new, "effect name")
+    if new == old:
+        return
+    if new.lower() != old.lower() and new.lower() in {x.get("name", "").lower() for x in fx}:
+        raise EditError(f"'{owner}' already has an effect called '{new}'.")
+    e.set("name", new)
+    for inst, rel in _effect_owner_instances(c2, t):
+        for c in inst.iter("effect-instance"):
+            if c.get("type") == old:
+                c.set("type", new)
+                c2.proj.mark_dirty(rel)
+    # "Set effect enabled / parameter" actions name the effect in a string parameter
+    aff = _affected(c2, t)
+    for es, root in _sheets(c2):
+        hit = False
+        for _, el in _aces(root):
+            if el.get("type", "").lower() in aff and not el.get("behavior"):
+                for p in el.findall("param"):
+                    if (p.text or "").strip() == f'"{old}"':
+                        p.text = f'"{new}"'
+                        hit = True
+        if hit:
+            es.touch()
+    c2.proj.mark_dirty(c2.proj.caproj_name)
+
+
+def move_effect(c2: C2Project, owner: str, name: str, delta: int) -> None:
+    t, fx, e = _effect_type_el(c2, owner, name)
+    items = list(fx)
+    i = items.index(e)
+    j = max(0, min(len(items) - 1, i + delta))
+    if i == j:
+        return
+    fx.remove(e)
+    fx.insert(j, e)
+    order = [x.get("name") for x in fx]
+    for inst, rel in _effect_owner_instances(c2, t):       # instances keep the same order
+        ei = inst.find("effect-instances")
+        if ei is not None:
+            kids = sorted(list(ei), key=lambda c: order.index(c.get("type")) if c.get("type") in order else 99)
+            for c in list(ei):
+                ei.remove(c)
+            ei.extend(kids)
+            c2.proj.mark_dirty(rel)
+    c2.proj.mark_dirty(c2.proj.caproj_name)
+
+
+# ---- containers -----------------------------------------------------------------------------------------
+
+def container_of(c2: C2Project, name: str) -> list[str]:
+    """The object types in the same container as `name` (including it), or []."""
+    t = type_el(c2, name)
+    c = t.find("container") if t is not None and not is_family(t) else None
+    return [x.text or "" for x in c] if c is not None else []
+
+
+def set_container(c2: C2Project, name: str, members: list[str]) -> None:
+    """Make `members` (which should include `name`) one container. Fewer than two removes it.
+    An object can only be in one container, so members leave their old ones."""
+    t = type_el(c2, name)
+    if t is None or is_family(t):
+        raise EditError(f"No object type called '{name}'.")
+    els = []
+    for m in [name] + [m for m in members if m.lower() != name.lower()]:
+        e = type_el(c2, m)
+        if e is None or is_family(e):
+            raise EditError(f"'{m}' is not an object type (families can't be in containers).")
+        if e not in els:
+            els.append(e)
+    names = [e.get("name") for e in els]
+    old = set(n.lower() for n in container_of(c2, name))
+    # everyone involved leaves their current container first
+    for e in els + [type_el(c2, n) for n in old if type_el(c2, n) is not None]:
+        _leave_container(c2, e.get("name"))
+    if len(els) >= 2:
+        for e in els:
+            c = ET.Element("container")
+            for n in names:
+                ET.SubElement(c, "type").text = n
+            _insert_ordered(e, c, TYPE_ORDER)
+    c2.proj.mark_dirty(c2.proj.caproj_name)
+
+
+def _leave_container(c2: C2Project, name: str) -> None:
+    rest = [n for n in container_of(c2, name) if n.lower() != name.lower()]
+    t = type_el(c2, name)
+    c = t.find("container") if t is not None else None
+    if c is not None:
+        t.remove(c)
+    for n in rest:
+        o = type_el(c2, n)
+        oc = o.find("container") if o is not None else None
+        if oc is None:
+            continue
+        for x in list(oc):
+            if (x.text or "").lower() == name.lower():
+                oc.remove(x)
+        if len(oc) < 2:
+            o.remove(oc)
+
+
+def new_instances(c2: C2Project, cat: Catalog | None, type_name: str, x: float, y: float) -> list[ET.Element]:
+    """A new instance of `type_name` plus one of each other object in its container (Construct 2
+    always creates container members together)."""
+    out = [new_instance(c2, cat, type_name, x, y)]
+    uid = int(out[0].get("uid"))
+    for m in container_of(c2, type_name):
+        if m.lower() != type_name.lower():
+            uid += 1
+            out.append(new_instance(c2, cat, m, x, y, uid=uid))
+    return out
 
 
 # ---- folders (object, layout and event sheet folders) ---------------------------------------------------

@@ -302,6 +302,99 @@ class EditTests(unittest.TestCase):
 
 
 
+    # ---- containers ----
+    def test_containers(self):
+        self.step(lambda: E.insert_object(self.c2, CAT, "Sprite", "Gun"))
+        self.step(lambda: E.set_container(self.c2, "Player", ["Gun"]))
+        self.assertEqual(sorted(E.container_of(self.c2, "Gun")), ["Gun", "Player"])
+        self.assertEqual(sorted(E.container_of(self.c2, "Player")), ["Gun", "Player"])
+        uid = None
+
+        def place():
+            nonlocal uid
+            uid = E.place_instance(self.c2, CAT, "Level 1", "Main", "Player", 10, 20)
+        self.step(place)
+        types = [i.type for i in self.c2.layout("Level 1").all_instances()]
+        self.assertEqual(types.count("Gun"), 1)          # created together, like Construct 2
+        self.step(lambda: E.rename_object(self.c2, CAT, "Gun", "Rifle"))
+        self.assertEqual(sorted(E.container_of(self.c2, "Player")), ["Player", "Rifle"])
+        self.step(lambda: E.insert_object(self.c2, CAT, "Sprite", "Hat"))
+        self.step(lambda: E.set_container(self.c2, "Hat", ["Rifle"]))     # Rifle leaves Player's container
+        self.assertEqual(E.container_of(self.c2, "Player"), [])
+        self.assertEqual(sorted(E.container_of(self.c2, "Rifle")), ["Hat", "Rifle"])
+        self.step(lambda: E.delete_object(self.c2, CAT, "Hat"))
+        self.assertEqual(E.container_of(self.c2, "Rifle"), [])
+        self.step(lambda: E.set_container(self.c2, "Rifle", ["Player"]))
+        self.step(lambda: E.set_container(self.c2, "Rifle", []))
+        self.assertEqual(E.container_of(self.c2, "Player"), [])
+        with self.assertRaises(E.EditError):
+            self.step(lambda: E.set_container(self.c2, "Player", ["Buttons"]))    # a family
+
+    # ---- effects ----
+    def _effects_cat(self):
+        from linstruct.model.aces import Catalog, parse_effect_xml
+        cat = Catalog()
+        if CAT is not None:
+            cat.plugins, cat.behaviors, cat.root = CAT.plugins, CAT.behaviors, CAT.root
+        cat.effects["glowtest"] = parse_effect_xml(GLOW_XML)
+        return cat
+
+    def test_effects(self):
+        cat = self._effects_cat()
+        e = cat.effects["glowtest"]
+        self.assertEqual((e.name, e.category, [p.uniform for p in e.params]), ("Glow test", "Blur", ["intensity", "radius"]))
+        self.step(lambda: E.add_effect(self.c2, cat, "Player", "glowtest"))
+        self.assertEqual(E.effect_names(self.c2, "Player"), ["Glowtest"])
+        self.assertIn("glowtest", [c.get("id") for c in self.c2.root.find("used-effects")])
+        insts = [i for l in self.c2.layouts() for i in l.all_instances() if i.type == "Player"]
+        self.assertTrue(all([c.get("type") for c in i.el.iter("effect-instance")] == ["Glowtest"] for i in insts))
+        self.assertTrue(all(i.el.find("effect-fallback") is not None for i in insts))
+        es = self.c2.event_sheet("Level")
+        act = next(a for a in es.el.iter("action") if a.get("name") == "Set max speed")
+        act.find("param").text = '"Glowtest"'
+        act.attrib.pop("behavior")          # an action of the object itself (like "Set effect enabled")
+        self.step(lambda: E.rename_effect(self.c2, "Player", "Glowtest", "Shine"))
+        self.assertEqual(E.effect_names(self.c2, "Player"), ["Shine"])
+        act = next(a for a in self.c2.event_sheet("Level").el.iter("action") if a.get("name") == "Set max speed")
+        self.assertEqual(act.find("param").text, '"Shine"')
+        self.step(lambda: E.add_effect(self.c2, cat, "Player", "glowtest", "Second"))
+        self.step(lambda: E.move_effect(self.c2, "Player", "Second", -1))
+        self.assertEqual(E.effect_names(self.c2, "Player"), ["Second", "Shine"])
+        inst = next(i for i in self.c2.layout("Level 1").all_instances() if i.type == "Player")
+        self.assertEqual([c.get("type") for c in inst.el.iter("effect-instance")], ["Second", "Shine"])
+        self.step(lambda: E.delete_effect(self.c2, "Player", "Second"))
+        self.step(lambda: E.delete_effect(self.c2, "Player", "Shine"))
+        self.assertIsNone(self.c2.object_type("Player").el.find("effects"))
+        self.assertNotIn("glowtest", [c.get("id") for c in self.c2.root.find("used-effects")])
+
+    def test_global_flag_is_an_attribute(self):
+        self.step(lambda: E.set_global(self.c2, "Score", True))
+        self.assertEqual(self.c2.object_type("Score").el.get("global"), "1")
+        self.assertTrue(self.c2.object_type("Score").is_global)
+        self.step(lambda: E.set_global(self.c2, "Score", False))
+        self.assertFalse(self.c2.object_type("Score").is_global)
+
+
+GLOW_XML = """<?xml version="1.0" encoding="UTF-8" ?>
+<c2effect>
+    <id>glowtest</id>
+    <name>Glow test</name>
+    <category>Blur</category>
+    <description>A synthetic effect for tests.</description>
+    <extend-box-horizontal>2</extend-box-horizontal>
+    <extend-box-vertical>2</extend-box-vertical>
+    <cross-sampling>false</cross-sampling>
+    <preserves-opaqueness>false</preserves-opaqueness>
+    <animated>false</animated>
+    <parameters>
+        <param><name>Intensity</name><description>How strong</description><type>percent</type>
+            <initial>25</initial><uniform>intensity</uniform></param>
+        <param><name>Radius</name><description>Size</description><type>float</type>
+            <initial>3</initial><uniform>radius</uniform></param>
+    </parameters>
+</c2effect>
+"""
+
 EX8 = C2 / "examples" / "8 direction 1 (simple movement).capx"
 
 
@@ -333,6 +426,26 @@ class EditThenCompileTests(unittest.TestCase):
             types = [t[0] for t in build.data["project"][3]]
             self.assertIn("Hero", types)
             self.assertIn("Floor", types)
+            # effects and containers compile too (synthetic effect definition)
+            from linstruct.model.aces import Catalog, parse_effect_xml
+            cat = Catalog()
+            cat.plugins, cat.behaviors, cat.root = CAT.plugins, CAT.behaviors, CAT.root
+            cat.effects["glowtest"] = parse_effect_xml(GLOW_XML)
+            for fn in (lambda: E.add_effect(c2, cat, "Enemy", "glowtest"),
+                       lambda: E.set_container(c2, "Enemy", ["Floor"]),
+                       lambda: E.set_global(c2, "Hero", True)):
+                st = proj.begin_edit()
+                fn()
+                proj.end_edit(st)
+            build = Compiler(proj, cat).compile()
+            pm = build.data["project"]
+            enemy = next(t for t in pm[3] if t[0] == "Enemy")
+            self.assertEqual(enemy[12], [["glowtest", "Glowtest"]])
+            self.assertTrue(next(t for t in pm[3] if t[0] == "Hero")[9])
+            ti = [t[0] for t in pm[3]].index("Enemy")
+            insts = [i for lay in pm[5] for layer in lay[6] for i in layer[14] if i[1] == ti]
+            self.assertTrue(insts)
+            self.assertEqual(insts[0][0][12], [[0.25, 3.0]])     # percent stored as 0-1
             proj.save()
             Compiler(Project.open(tmp / "e.capx"), CAT).compile()
         finally:

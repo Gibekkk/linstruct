@@ -19,7 +19,7 @@ Construct 2 without conversion.
 
 ## Status
 
-Early (v0.3), but usable: it has been tested round-tripping real Construct 2
+Early (v0.4), but usable: it has been tested round-tripping real Construct 2
 projects byte for byte, and with a Construct 2 install available it can
 preview, debug and export (HTML5) games using Construct 2's own runtime. Always
 keep backups of your projects (Linstruct also keeps a `.bak` of every file it
@@ -81,10 +81,19 @@ Properties bar, the Layers bar, the layout's right-click menu and the ribbon)
   behaviors (add from the catalog, rename, delete, reorder), kept in sync with
   every instance and event.
 - Animation editor for sprites: animations (add, rename, delete, speed, loop,
-  repeat, ping-pong), frames (add from files, duplicate, replace, delete,
-  reorder, duration, export, edit in your image editor with live reload),
-  origin, image points and collision polygons. Replace or externally edit
-  tiled background / texture images.
+  repeat, ping-pong), frames (add from files, add blank, duplicate, replace,
+  delete, reorder, duration, export), origin, image points and collision
+  polygons.
+- Built-in image editor for frames and tiled background / texture images:
+  pencil, brush, eraser, line, rectangle, ellipse, fill, colour picker (with
+  alpha), selection (crop, clear, copy, paste), resize, canvas size, crop to
+  content, flip, rotate, zoom, pixel grid, its own undo. Or edit in your own
+  image editor with live reload.
+- Effects (WebGL shaders from your Construct 2 install's `effects/` folder) on
+  object types and families: add, rename, delete, reorder; the fallback blend
+  mode per instance.
+- Containers: pick the objects created, picked and destroyed together; placing
+  one places the others.
 - Layouts and event sheets: add (optionally with an event sheet), rename,
   duplicate, delete, set first layout; folders for objects, layouts and event
   sheets (add, rename, delete, move into).
@@ -182,9 +191,9 @@ Minifying or obfuscating an export needs `java` on your PATH.
 
 - Export platforms other than HTML5 website (Cordova, NW.js, …); sprite sheet
   packing (each animation frame is exported as its own image).
-- A built-in pixel image editor (use "Edit in image editor" to edit frames in
-  your own image editor; changes come back when you save there).
-- Effects (shaders) and containers can't be added yet (existing ones are kept).
+- Layer and layout effects, and per-instance effect parameters (instances use
+  each effect's default parameters; change them while the game runs with
+  "Set effect parameter"). Existing ones in a project are kept.
 - Construct 3 projects (`.c3p`) — different format.
 
 ## Development
@@ -199,7 +208,9 @@ Construct 2's own output run when a Construct 2 install is in `c2-reference/`
 (git-ignored) or `$LINSTRUCT_C2`. Put real projects in
 `samples/` (git-ignored) and every `samples/**/*.capx` is also tested: opened
 in the full editor, edited, saved, re-opened, fully undone, and compared byte
-for byte with the original.
+for byte with the original. `tests/test_browser.py` runs a preview and an
+HTML5 export of an edited project in headless Chromium when Node.js and a
+Chromium (`$LINSTRUCT_CHROME`, or Playwright's headless shell) are available.
 
 Project layout:
 

@@ -845,10 +845,13 @@ class MainWindow(QMainWindow):
             if ot.animations():
                 m.addAction("Edit animations…", lambda: a.edit_animations(name))
             elif ot.el.find("texture") is not None:
-                m.addAction("Replace image…", lambda: a.replace_texture(name))
-                m.addAction("Edit image in image editor", lambda: a.edit_texture_externally(name))
+                m.addAction("Edit image…", lambda: a.edit_texture(name))
+                m.addAction("Replace image from file…", lambda: a.replace_texture(name))
+                m.addAction("Edit image in external editor", lambda: a.edit_texture_externally(name))
             m.addAction("Instance variables…", lambda: a.edit_variables(name))
             m.addAction("Behaviors…", lambda: a.edit_behaviors(name))
+            m.addAction("Effects…", lambda: a.edit_effects(name))
+            m.addAction("Container…", lambda: a.edit_container(name))
             m.addSeparator()
             m.addAction("Rename…", lambda: a.rename_object(name))
             m.addAction(ico("edit-copy"), "Clone object type…", lambda: a.clone_object(name))
@@ -871,6 +874,7 @@ class MainWindow(QMainWindow):
             m.addAction("Edit members…", lambda: a.edit_family(name))
             m.addAction("Instance variables…", lambda: a.edit_variables(name))
             m.addAction("Behaviors…", lambda: a.edit_behaviors(name))
+            m.addAction("Effects…", lambda: a.edit_effects(name))
             m.addSeparator()
             m.addAction("Rename…", lambda: a.rename_object(name))
             m.addAction(ico("edit-delete"), "Delete…", lambda: a.delete_object(name))
@@ -934,7 +938,7 @@ class MainWindow(QMainWindow):
                 if ot is not None and ot.animations():
                     m.addAction(f"Edit animations of {t}…", lambda: a.edit_animations(t))
                 elif ot is not None and ot.el.find("texture") is not None:
-                    m.addAction(f"Replace image of {t}…", lambda: a.replace_texture(t))
+                    m.addAction(f"Edit image of {t}…", lambda: a.edit_texture(t))
                 m.addAction(f"Instance variables of {t}…", lambda: a.edit_variables(t))
                 m.addAction(f"Behaviors of {t}…", lambda: a.edit_behaviors(t))
         m.addSeparator()

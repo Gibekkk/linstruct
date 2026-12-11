@@ -315,7 +315,8 @@ def _first_value(c2, owner_el, name: str, vtype: str) -> str:
         v = ive.find(name) if ive is not None else None
         if v is not None:
             return v.text or ""
-    return E._var_default(vtype)
+    hint = E._initials(c2).get((owner_el.get("name", "").lower(), name.lower()))
+    return hint if hint is not None else E._var_default(vtype)
 
 
 class InstanceVariablesDialog(QDialog):
@@ -597,6 +598,191 @@ class FamilyDialog(QDialog):
             name = self.name.text().strip()
             r = do_edit(self.ctx, self, "New family", lambda: E.new_family(self.ctx.c2, self.ctx.catalog, name, m))
         if r:
+            super().accept()
+
+
+# ---- effects ------------------------------------------------------------------------------------------
+
+class AddEffectDialog(QDialog):
+    def __init__(self, ctx: Context, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Add effect")
+        self.resize(420, 520)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search…")
+        self.search.setClearButtonEnabled(True)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        self.tree.itemDoubleClicked.connect(lambda it, _c: it.data(0, ROLE) and self.accept())
+        self.desc = QLabel()
+        self.desc.setWordWrap(True)
+        self.desc.setMinimumHeight(40)
+        self.effects = getattr(ctx.catalog, "effects", {}) or {}
+        self.search.textChanged.connect(self._fill)
+        self.tree.currentItemChanged.connect(self._describe)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Add")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.search)
+        lay.addWidget(self.tree, 1)
+        lay.addWidget(self.desc)
+        lay.addWidget(bb)
+        self._fill()
+
+    def _fill(self) -> None:
+        q = self.search.text().strip().lower()
+        self.tree.clear()
+        groups = {}
+        for e in sorted(self.effects.values(), key=lambda e: (e.category.lower(), e.name.lower())):
+            if q and q not in e.name.lower() and q not in e.desc.lower():
+                continue
+            g = groups.get(e.category)
+            if g is None:
+                g = groups[e.category] = QTreeWidgetItem([e.category])
+                g.setFlags(Qt.ItemIsEnabled)
+                f = g.font(0)
+                f.setBold(True)
+                g.setFont(0, f)
+                self.tree.addTopLevelItem(g)
+            it = QTreeWidgetItem([e.name])
+            it.setData(0, ROLE, e.id)
+            it.setToolTip(0, e.desc)
+            g.addChild(it)
+        self.tree.expandAll()
+
+    def _describe(self, it, _p) -> None:
+        e = self.effects.get(it.data(0, ROLE)) if it is not None and it.data(0, ROLE) else None
+        if e is None:
+            self.desc.setText("")
+            return
+        ps = ", ".join(f"{p.name} ({fmt_num(p.initial)}{'%' if p.type == 'percent' else ''})" for p in e.params)
+        self.desc.setText(f"<b>{e.name}</b><br>{e.desc}" + (f"<br><i>Parameters: {ps}</i>" if ps else ""))
+
+    def selected(self) -> str | None:
+        it = self.tree.currentItem()
+        return it.data(0, ROLE) if it is not None else None
+
+
+class EffectsDialog(QDialog):
+    def __init__(self, ctx: Context, owner: str, parent=None):
+        super().__init__(parent)
+        self.ctx, self.owner = ctx, owner
+        self.setWindowTitle(f"{owner}: effects")
+        self.resize(480, 340)
+        self.list = QListWidget()
+        self.list.itemDoubleClicked.connect(lambda _it: self._rename())
+        row, _ = _buttons(("Add…", self._add), ("Rename…", self._rename), ("Delete", self._delete),
+                          ("Move up", lambda: self._move(-1)), ("Move down", lambda: self._move(1)),
+                          (None, None), ("Close", self.accept))
+        lay = QVBoxLayout(self)
+        n = len(getattr(ctx.catalog, "effects", {}) or {})
+        lay.addWidget(QLabel("Effects are WebGL shaders drawn on every instance, in this order. "
+                             "Change their parameters while the game runs with the 'Set effect parameter' action." +
+                             ("" if n else "<br><b>No effects were found in your Construct 2 folder (effects/).</b>")))
+        lay.itemAt(0).widget().setWordWrap(True)
+        lay.addWidget(self.list, 1)
+        lay.addLayout(row)
+        self.refresh()
+
+    def refresh(self) -> None:
+        t = E.type_el(self.ctx.c2, self.owner)
+        if t is None:
+            self.close()
+            return
+        cur = self.list.currentItem().data(ROLE) if self.list.currentItem() else None
+        self.list.clear()
+        effects = getattr(self.ctx.catalog, "effects", {}) or {}
+        fx = t.find("effects")
+        for et in (fx if fx is not None else []):
+            e = et.find("effect")
+            eid = e.get("id", "") if e is not None else ""
+            d = effects.get(eid)
+            it = QListWidgetItem(f"{et.get('name')}   ({d.name if d else eid})")
+            it.setData(ROLE, et.get("name"))
+            if d is None:
+                it.setToolTip("This effect is not in your Construct 2 folder; it is kept but can't be previewed.")
+            self.list.addItem(it)
+            if et.get("name") == cur:
+                self.list.setCurrentItem(it)
+
+    def _sel(self):
+        it = self.list.currentItem()
+        return it.data(ROLE) if it is not None else None
+
+    def _add(self) -> None:
+        d = AddEffectDialog(self.ctx, self)
+        if d.exec() and d.selected():
+            eid = d.selected()
+            do_edit(self.ctx, self, "Add effect", lambda: E.add_effect(self.ctx.c2, self.ctx.catalog, self.owner, eid))
+            self.refresh()
+
+    def _rename(self) -> None:
+        n = self._sel()
+        new = ask_text(self, "Rename effect", "New name:", n or "") if n else None
+        if n and new and new != n:
+            do_edit(self.ctx, self, "Rename effect", lambda: E.rename_effect(self.ctx.c2, self.owner, n, new))
+            self.refresh()
+
+    def _delete(self) -> None:
+        n = self._sel()
+        if n:
+            do_edit(self.ctx, self, "Delete effect", lambda: E.delete_effect(self.ctx.c2, self.owner, n))
+            self.refresh()
+
+    def _move(self, d: int) -> None:
+        n = self._sel()
+        if n:
+            do_edit(self.ctx, self, "Reorder effects", lambda: E.move_effect(self.ctx.c2, self.owner, n, d))
+            self.refresh()
+
+
+# ---- containers -----------------------------------------------------------------------------------------
+
+class ContainerDialog(QDialog):
+    """Pick the objects that are created, picked and destroyed together with this one."""
+
+    def __init__(self, ctx: Context, name: str, parent=None):
+        super().__init__(parent)
+        self.ctx, self.name = ctx, name
+        c2 = ctx.c2
+        self.setWindowTitle(f"Container: {name}")
+        self.resize(420, 520)
+        current = {n.lower() for n in E.container_of(c2, name)}
+        self.list = QListWidget()
+        self.list.setIconSize(QSize(24, 24))
+        for t in sorted(c2.object_types(), key=lambda o: o.name.lower()):
+            if t.name.lower() == name.lower():
+                continue
+            other = E.container_of(c2, t.name)
+            label = f"{t.name}   ({t.plugin})"
+            if other and t.name.lower() not in current:
+                label += f"  — now with {', '.join(o for o in other if o != t.name)}"
+            it = QListWidgetItem(icons.type_icon(c2, t.name, 24), label)
+            it.setData(ROLE, t.name)
+            it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if t.name.lower() in current else Qt.Unchecked)
+            self.list.addItem(it)
+        info = QLabel(f"Objects in a container with <b>{name}</b> are always created and destroyed with it, and "
+                      "picking one picks the others. An object can only be in one container. Untick everything to "
+                      "remove the container.")
+        info.setWordWrap(True)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addWidget(info)
+        lay.addWidget(self.list, 1)
+        lay.addWidget(bb)
+
+    def members(self) -> list[str]:
+        return [self.list.item(i).data(ROLE) for i in range(self.list.count())
+                if self.list.item(i).checkState() == Qt.Checked]
+
+    def accept(self) -> None:
+        m = self.members()
+        if do_edit(self.ctx, self, "Edit container", lambda: E.set_container(self.ctx.c2, self.name, m) or True):
             super().accept()
 
 
@@ -931,10 +1117,12 @@ class AnimationEditor(QDialog):
         self.frames.setMovement(QListView.Static)
         self.frames.setDragDropMode(QAbstractItemView.NoDragDrop)
         self.frames.currentRowChanged.connect(self._frame_selected)
-        frow, _ = _buttons(("Add frames from files…", self._add_frames), ("Duplicate", self._dup_frame),
-                           ("Replace image…", self._replace_frame), ("Delete", self._delete_frame),
-                           ("◀ Move", lambda: self._move_frame(-1)), ("Move ▶", lambda: self._move_frame(1)),
-                           ("Edit in image editor", self._external), ("Export image…", self._export_frame),
+        self.frames.itemDoubleClicked.connect(lambda _it: self._edit_image())
+        frow, _ = _buttons(("Edit image…", self._edit_image), ("Add frames from files…", self._add_frames),
+                           ("Add blank", self._add_blank), ("Duplicate", self._dup_frame),
+                           ("Replace…", self._replace_frame), ("Delete", self._delete_frame),
+                           ("◀", lambda: self._move_frame(-1)), ("▶", lambda: self._move_frame(1)),
+                           ("External editor", self._external), ("Export…", self._export_frame),
                            (None, None), ("Close", self.accept))
         self.duration = QDoubleSpinBox()
         self.duration.setRange(0.01, 1000)
@@ -1119,6 +1307,27 @@ class AnimationEditor(QDialog):
         if imgs:
             self.frame = at
             self._edit("Add frames", fn)
+
+    def _edit_image(self) -> None:
+        from .image_editor import ImageEditor
+        anim, i, tn = self.anim, self.frame, self.type_name
+        data = self._frame_data(i)
+        if anim is None:
+            return
+        ImageEditor(data or b"", f"{tn} / {anim} / frame {i}",
+                    lambda d: self._edit("Edit frame image",
+                                         lambda: E.replace_frame_image(self.ctx.c2, tn, anim, i, d)), self).exec()
+
+    def _add_blank(self) -> None:
+        anim, at = self.anim, self.frame + 1
+        data = self._frame_data(self.frame)
+        w, h = E.png_size(data) if data else (64, 64)
+        img = QImage(max(1, w), max(1, h), QImage.Format_ARGB32)
+        img.fill(Qt.transparent)
+        from .image_editor import png_bytes
+        blank = png_bytes(img)
+        self.frame = at
+        self._edit("Add frame", lambda: E.add_frame(self.ctx.c2, self.type_name, anim, blank, at, copy_from=at - 1))
 
     def _dup_frame(self) -> None:
         anim, i = self.anim, self.frame

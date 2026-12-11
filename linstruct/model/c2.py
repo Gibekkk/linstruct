@@ -92,7 +92,7 @@ class ObjectType:
 
     @property
     def is_global(self) -> bool:
-        return child_text(self.el, "global", "0") == "1"
+        return self.el.get("global") == "1"     # an attribute: <object-type global="1" ...>
 
     def animations(self) -> list[Animation]:
         out: list[Animation] = []

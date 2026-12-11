@@ -8,8 +8,8 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
 from ..model import edit as E
 from .context import Context
-from .editors import (AnimationEditor, BehaviorsDialog, ExternalEdits, FamilyDialog, InsertObjectDialog,
-                      InstanceVariablesDialog, ask_text, do_edit, pick_images)
+from .editors import (AnimationEditor, BehaviorsDialog, ContainerDialog, EffectsDialog, ExternalEdits, FamilyDialog,
+                      InsertObjectDialog, InstanceVariablesDialog, ask_text, do_edit, pick_images)
 
 FILE_FILTERS = {"sounds": "Audio (*.ogg *.m4a *.wav *.mp3 *.webm)", "music": "Audio (*.ogg *.m4a *.wav *.mp3 *.webm)",
                 "files": "All files (*)"}
@@ -108,6 +108,19 @@ class Actions:
         if imgs:
             self._edit("Replace image", lambda: E.set_texture(self.c2, name, imgs[0]))
 
+    def edit_effects(self, owner: str) -> None:
+        EffectsDialog(self.ctx, owner, self.parent).exec()
+
+    def edit_container(self, name: str) -> None:
+        ContainerDialog(self.ctx, name, self.parent).exec()
+
+    def edit_texture(self, name: str) -> None:
+        """The built-in image editor for a tiled background / texture image."""
+        from .image_editor import ImageEditor
+        data = self.ctx.proj.files.get(f"Textures/{name}.png") or b""
+        ImageEditor(data, name, lambda d: self._edit("Edit image", lambda: E.set_texture(self.c2, name, d)),
+                    self.parent).exec()
+
     def edit_texture_externally(self, name: str) -> None:
         data = self.ctx.proj.files.get(f"Textures/{name}.png")
         if data:
@@ -121,7 +134,7 @@ class Actions:
         if ot.animations():
             self.edit_animations(name)
         elif ot.el.find("texture") is not None or E.uses_texture(self.cat, ot.plugin):
-            self.replace_texture(name)
+            self.edit_texture(name)
 
     # ---- families ----
     def new_family(self, members: list[str] | None = None) -> None:

@@ -343,19 +343,33 @@ class Compiler(E.Resolver):
                     texture = [self.image(tp, t.name.lower()), len(self.proj.files[tp]), 0]
         behs = [[n, self.ref(f"cr.behaviors.{bid}"), _sid(self._beh_sid(t, n), f"beh:{t.name}:{n}")]
                 for n, bid in self.own_behaviors(t)]
-        global_ = (not is_fam) and child_text(t.el, "global", "0") == "1"
+        global_ = (not is_fam) and t.el.get("global") == "1"
         props14 = None
         if not is_fam and fl & 1:
             gi = self._global_instance(t.name)
             props14 = self.prop_values("plugin", pid, gi.find("properties") if gi is not None else None)
-        effects = [[e.get("id", ""), e.get("name", "")] for e in t.el.iter("effect-type")] \
-            if t.el.find("effects") is not None else []
+        effects = [[(e.find("effect").get("id", "") if e.find("effect") is not None else ""), e.get("name", "")]
+                   for e in self.effect_types(t)]
         return [t.name, self.ref(f"cr.plugins_.{pid}"), is_fam, [_sid(v.get("sid")) for v in self.all_vars(t)],
                 len(self.own_behaviors(t)), len(effects), texture, anims, behs, global_, False,
                 _sid(t.el.get("sid"), f"type:{t.name}"), effects, None, props14] if props14 is not None else \
             [t.name, self.ref(f"cr.plugins_.{pid}"), is_fam, [_sid(v.get("sid")) for v in self.all_vars(t)],
              len(self.own_behaviors(t)), len(effects), texture, anims, behs, global_, False,
              _sid(t.el.get("sid"), f"type:{t.name}"), effects, None]
+
+    def effect_types(self, t) -> list:
+        fx = t.el.find("effects")
+        return [e for e in fx if e.tag == "effect-type"] if fx is not None else []
+
+    def effect_params(self, t) -> list:
+        """Initial shader parameters of each of the type's effects (percent values as 0-1)."""
+        out = []
+        effects = getattr(self.cat, "effects", {}) or {}
+        for et in self.effect_types(t):
+            e = et.find("effect")
+            d = effects.get(e.get("id", "")) if e is not None else None
+            out.append([p.initial / 100.0 if p.type == "percent" else p.initial for p in d.params] if d else [])
+        return out
 
     def _beh_sid(self, t, name: str) -> str:
         for bt in t.el.iter("behavior-type"):
@@ -507,9 +521,12 @@ class Compiler(E.Resolver):
             eff = (child_text(props_el, "effect") or child_text(props_el, "blend-mode") or "").lower()
             if eff in BLEND:
                 blend = BLEND.index(eff)
+        if inst.find("blend-mode") is not None:
+            blend = int(_num(child_text(inst, "blend-mode", "0")))
+        fallback = int(_num(child_text(inst, "effect-fallback", "0")))
         angle = g("angle", 0)
         wm = [g("x"), g("y"), g("z"), g("width", 0), g("height", 0), g("depth"),
-              angle, g("opacity", 1), hx, hy, blend, 0, []]      # angle is stored in radians
+              angle, g("opacity", 1), hx, hy, blend, fallback, self.effect_params(t)]      # angle is in radians
         if t.plugin == "Tilemap":
             tm = self._tilemap(inst)
             if tm is not None:

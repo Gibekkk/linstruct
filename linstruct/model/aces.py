@@ -203,12 +203,54 @@ def parse_edittime(src: str, kind: str) -> Addon:
     return addon
 
 
+@dataclass
+class EffectParam:
+    name: str
+    uniform: str
+    type: str                 # "float" or "percent"
+    initial: float
+    desc: str = ""
+
+
+@dataclass
+class Effect:
+    """A WebGL effect (shader) from the install's effects/<id>.xml + <id>.fx."""
+    id: str
+    name: str
+    category: str
+    desc: str
+    params: list[EffectParam] = field(default_factory=list)
+
+
+def parse_effect_xml(src: str) -> Effect | None:
+    import xml.etree.ElementTree as ET
+    src = re.sub(r"^\ufeff", "", src)
+    try:
+        root = ET.fromstring(src.encode("utf-8"))
+    except ET.ParseError:
+        return None
+    t = lambda el, tag, d="": " ".join((el.findtext(tag) or d).split())
+    eid = t(root, "id")
+    if not eid:
+        return None
+    params = []
+    for p in root.iter("param"):
+        try:
+            init = float(t(p, "initial", "0"))
+        except ValueError:
+            init = 0.0
+        params.append(EffectParam(t(p, "name"), t(p, "uniform"), t(p, "type", "float").lower(), init,
+                                  t(p, "description")))
+    return Effect(eid, t(root, "name", eid), t(root, "category", "General"), t(root, "description"), params)
+
+
 class Catalog:
-    """All plugins/behaviors of a Construct 2 install, by id."""
+    """All plugins/behaviors (and effects) of a Construct 2 install, by id."""
 
     def __init__(self) -> None:
         self.plugins: dict[str, Addon] = {}
         self.behaviors: dict[str, Addon] = {}
+        self.effects: dict[str, Effect] = {}
         self.root: Path | None = None
 
     @classmethod
@@ -228,6 +270,15 @@ class Catalog:
                 if a.id:
                     a.settings["_dir"] = str(f.parent)
                     store[a.id] = a
+        for f in sorted((root / "effects").glob("*.xml")):
+            if not f.with_suffix(".fx").is_file():
+                continue
+            try:
+                e = parse_effect_xml(f.read_text(encoding="utf-8-sig", errors="replace"))
+            except OSError:
+                continue
+            if e is not None:
+                cat.effects[e.id] = e
         return cat
 
     def __bool__(self) -> bool:
