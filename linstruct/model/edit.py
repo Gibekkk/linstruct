@@ -597,11 +597,14 @@ def new_instance(c2: C2Project, cat: Catalog | None, type_name: str, x: float, y
         el.append(bi)
     if not is_world(cat, pid):
         return el
-    fx = t.find("effects")
-    if fx is not None and len(fx):
+    ets = [e for o in families_of(c2, type_name) + [t] if o.find("effects") is not None
+           for e in o.find("effects") if e.tag == "effect-type"]
+    if ets:
         ei = ET.SubElement(el, "effect-instances")
-        for e in fx:
-            ET.SubElement(ei, "effect-instance", {"type": e.get("name", "")})
+        for e in ets:
+            x = e.find("effect")
+            _write_params(ET.SubElement(ei, "effect-instance", {"type": e.get("name", "")}),
+                          _effect_def(cat, x.get("id", "") if x is not None else ""))
     if plugin_flags(cat, pid) & 1024 or pid in ("Sprite", "Text", "TiledBg"):
         ET.SubElement(el, "blend-mode").text = "0"
         ET.SubElement(el, "effect-fallback").text = "0"
@@ -1236,6 +1239,12 @@ def move_behavior(c2: C2Project, owner: str, name: str, delta: int) -> None:
 
 
 # ---- effects (WebGL shaders) -----------------------------------------------------------------------
+#
+# An effect owner is an object type or family (its name), a layer (("layer", layout, layer)) or a
+# layout (("layout", layout)).  Object effects:  <effects><effect-type name><effect id/></effect-type>
+# on the type, and <effect-instances><effect-instance type=name><parameters><uniform>v</uniform>…
+# on each instance.  Layer and layout effects keep their one effect-instance inside the effect-type.
+# Parameter values are stored like the runtime uses them (percent as 0-1), sorted by uniform name.
 
 def _effect_def(cat: Catalog | None, effect_id: str):
     return (getattr(cat, "effects", {}) or {}).get(effect_id) if cat is not None else None
@@ -1258,111 +1267,201 @@ def _instance_effects(inst: ET.Element) -> ET.Element:
     return ei
 
 
-def effect_names(c2: C2Project, owner: str) -> list[str]:
-    t = type_el(c2, owner)
-    fx = t.find("effects") if t is not None else None
+def owner_label(owner) -> str:
+    if isinstance(owner, tuple):
+        return f"layer '{owner[2]}'" if owner[0] == "layer" else f"layout '{owner[1]}'"
+    return f"'{owner}'"
+
+
+def _fx_owner(c2: C2Project, owner, create: bool = False):
+    """-> (kind, owner element, rel of its file, its <effects> element or None)."""
+    if isinstance(owner, tuple):
+        lay = c2.layout(owner[1])
+        if lay is None:
+            raise EditError(f"No layout called '{owner[1]}'.")
+        el = lay.el
+        if owner[0] == "layer":
+            ls = el.find("layers")
+            el = next((l for l in (ls if ls is not None else []) if l.get("name") == owner[2]), None)
+            if el is None:
+                raise EditError(f"No layer called '{owner[2]}'.")
+        fx = el.find("effects")
+        if fx is None and create:
+            fx = ET.SubElement(el, "effects")           # last child, like Construct 2
+        return owner[0], el, lay.rel, fx
+    t = _var_owner(c2, owner)
+    fx = t.find("effects")
+    if fx is None and create:
+        fx = _child(t, "effects", FAMILY_ORDER if is_family(t) else TYPE_ORDER)
+    return "type", t, c2.proj.caproj_name, fx
+
+
+def effect_names(c2: C2Project, owner) -> list[str]:
+    try:
+        _, _, _, fx = _fx_owner(c2, owner)
+    except EditError:
+        return []
     return [e.get("name", "") for e in (fx if fx is not None else []) if e.tag == "effect-type"]
 
 
-def add_effect(c2: C2Project, cat: Catalog | None, owner: str, effect_id: str, name: str | None = None) -> str:
-    """Add an effect to an object type or family (and to all its instances), like C2's Effects dialog."""
-    t = _var_owner(c2, owner)
+def effect_id(c2: C2Project, owner, name: str) -> str:
+    _, _, e = _effect_type_el(c2, owner, name)
+    x = e.find("effect")
+    return x.get("id", "") if x is not None else ""
+
+
+def _write_params(ei: ET.Element, d, values: dict[str, float] | None = None) -> None:
+    """(Re)write an effect-instance's <parameters>: every parameter, sorted by uniform name."""
+    cur = {}
+    pe = ei.find("parameters")
+    for c in (pe if pe is not None else []):
+        try:
+            cur[c.tag] = float((c.text or "0").strip())
+        except ValueError:
+            pass
+    if d is not None:
+        for p in d.params:
+            cur.setdefault(p.uniform, p.initial)
+    cur.update(values or {})
+    if pe is not None:
+        ei.remove(pe)
+    if not cur:
+        return
+    pe = ET.SubElement(ei, "parameters")
+    for u in sorted(cur):
+        ET.SubElement(pe, u).text = fmt_num(cur[u])
+
+
+def add_effect(c2: C2Project, cat: Catalog | None, owner, effect_id: str, name: str | None = None) -> str:
+    """Add an effect to an object type / family (and all its instances), a layer or a layout."""
+    kind, el, rel, _ = _fx_owner(c2, owner)
     d = _effect_def(cat, effect_id)
-    if not is_family(t) and cat is not None and plugin_of(t) and _addon(cat, "plugin", plugin_of(t)) is not None \
-            and not plugin_flags(cat, plugin_of(t)) & 1024:
-        raise EditError(f"{plugin_of(t)} objects can't have effects.")
-    fx = _child(t, "effects", FAMILY_ORDER if is_family(t) else TYPE_ORDER)
+    if kind == "type" and not is_family(el) and cat is not None and plugin_of(el) \
+            and _addon(cat, "plugin", plugin_of(el)) is not None and not plugin_flags(cat, plugin_of(el)) & 1024:
+        raise EditError(f"{plugin_of(el)} objects can't have effects.")
+    _, _, _, fx = _fx_owner(c2, owner, create=True)
     existing = {e.get("name", "").lower() for e in fx}
     base = re.sub(r"[^A-Za-z0-9_]", "", (d.name if d else effect_id)) or "Effect"
     name = name or unique_name(existing, base)
     check_name(name, "effect name")
     if name.lower() in existing:
-        raise EditError(f"'{owner}' already has an effect called '{name}'.")
+        raise EditError(f"{owner_label(owner)} already has an effect called '{name}'.")
     et = ET.SubElement(fx, "effect-type", {"name": name})
     ET.SubElement(et, "effect", {"id": effect_id})
     ue = _child(c2.root, "used-effects", CAPROJ_ORDER)
     if not any(c.get("id") == effect_id for c in ue):
-        el = ET.Element("effect", {"author": "Scirra", "id": effect_id})
-        el.text = d.name if d else effect_id
+        x = ET.Element("effect", {"author": "Scirra", "id": effect_id})
+        x.text = d.name if d else effect_id
         for i, c in enumerate(ue):
             if c.get("id", "") > effect_id:
-                ue.insert(i, el)
+                ue.insert(i, x)
                 break
         else:
-            ue.append(el)
-    for inst, rel in _effect_owner_instances(c2, t):
-        ET.SubElement(_instance_effects(inst), "effect-instance", {"type": name})
-        c2.proj.mark_dirty(rel)
+            ue.append(x)
+    if kind == "type":
+        for inst, irel in _effect_owner_instances(c2, el):
+            _write_params(ET.SubElement(_instance_effects(inst), "effect-instance", {"type": name}), d)
+            c2.proj.mark_dirty(irel)
+    else:
+        _write_params(ET.SubElement(et, "effect-instance", {"type": name}), d)
+    c2.proj.mark_dirty(rel)
     c2.proj.mark_dirty(c2.proj.caproj_name)
     return name
 
 
-def _effect_type_el(c2: C2Project, owner: str, name: str) -> tuple[ET.Element, ET.Element, ET.Element]:
-    t = _var_owner(c2, owner)
-    fx = t.find("effects")
+def _effect_type_el(c2: C2Project, owner, name: str) -> tuple[ET.Element, ET.Element, ET.Element]:
+    _, el, _, fx = _fx_owner(c2, owner)
     e = next((x for x in (fx if fx is not None else []) if x.get("name", "").lower() == name.lower()), None)
     if e is None:
-        raise EditError(f"'{owner}' has no effect called '{name}'.")
-    return t, fx, e
+        raise EditError(f"{owner_label(owner)} has no effect called '{name}'.")
+    return el, fx, e
+
+
+def _project_roots(c2: C2Project):
+    yield c2.root
+    for lay in c2.layouts():
+        yield lay.el
 
 
 def prune_used_effects(c2: C2Project) -> None:
-    used = {e.get("id") for e in c2.root.iter("effect") if e.get("id") and _parent(c2.root, e) is not None
-            and _parent(c2.root, e).tag == "effect-type"}
+    used = set()
+    for root in _project_roots(c2):
+        for et in root.iter("effect-type"):
+            x = et.find("effect")
+            if x is not None and x.get("id"):
+                used.add(x.get("id"))
     ue = c2.root.find("used-effects")
     for c in list(ue if ue is not None else []):
         if c.get("id") not in used:
             ue.remove(c)
 
 
-def delete_effect(c2: C2Project, owner: str, name: str) -> None:
+def delete_effect(c2: C2Project, owner, name: str) -> None:
+    kind, _, rel, _ = _fx_owner(c2, owner)
     t, fx, e = _effect_type_el(c2, owner, name)
     name = e.get("name")
     fx.remove(e)
-    if not len(fx):
-        t.remove(fx)
-    for inst, rel in _effect_owner_instances(c2, t):
-        ei = inst.find("effect-instances")
-        for c in list(ei if ei is not None else []):
-            if c.get("type") == name:
-                ei.remove(c)
-                c2.proj.mark_dirty(rel)
-        if ei is not None and not len(ei):
-            inst.remove(ei)
+    if kind == "type":
+        if not len(fx):
+            t.remove(fx)
+        for inst, irel in _effect_owner_instances(c2, t):
+            ei = inst.find("effect-instances")
+            for c in list(ei if ei is not None else []):
+                if c.get("type") == name:
+                    ei.remove(c)
+                    c2.proj.mark_dirty(irel)
+            if ei is not None and not len(ei):
+                inst.remove(ei)
+    c2.proj.mark_dirty(rel)
     prune_used_effects(c2)
     c2.proj.mark_dirty(c2.proj.caproj_name)
 
 
-def rename_effect(c2: C2Project, owner: str, old: str, new: str) -> None:
-    t, fx, e = _effect_type_el(c2, owner, old)
-    old = e.get("name")
-    new = check_name(new, "effect name")
-    if new == old:
-        return
-    if new.lower() != old.lower() and new.lower() in {x.get("name", "").lower() for x in fx}:
-        raise EditError(f"'{owner}' already has an effect called '{new}'.")
-    e.set("name", new)
-    for inst, rel in _effect_owner_instances(c2, t):
-        for c in inst.iter("effect-instance"):
-            if c.get("type") == old:
-                c.set("type", new)
-                c2.proj.mark_dirty(rel)
-    # "Set effect enabled / parameter" actions name the effect in a string parameter
-    aff = _affected(c2, t)
+def _rename_effect_strings(c2: C2Project, old: str, new: str, types: set[str]) -> None:
+    """'Set effect enabled / parameter' style actions name the effect in a string parameter."""
     for es, root in _sheets(c2):
         hit = False
         for _, el in _aces(root):
-            if el.get("type", "").lower() in aff and not el.get("behavior"):
+            if el.get("type", "").lower() in types and not el.get("behavior") \
+                    and "effect" in el.get("name", "").lower():
                 for p in el.findall("param"):
                     if (p.text or "").strip() == f'"{old}"':
                         p.text = f'"{new}"'
                         hit = True
         if hit:
             es.touch()
+
+
+def rename_effect(c2: C2Project, owner, old: str, new: str) -> None:
+    kind, _, rel, _ = _fx_owner(c2, owner)
+    t, fx, e = _effect_type_el(c2, owner, old)
+    old = e.get("name")
+    new = check_name(new, "effect name")
+    if new == old:
+        return
+    if new.lower() != old.lower() and new.lower() in {x.get("name", "").lower() for x in fx}:
+        raise EditError(f"{owner_label(owner)} already has an effect called '{new}'.")
+    e.set("name", new)
+    if kind == "type":
+        for inst, irel in _effect_owner_instances(c2, t):
+            for c in inst.iter("effect-instance"):
+                if c.get("type") == old:
+                    c.set("type", new)
+                    c2.proj.mark_dirty(irel)
+        _rename_effect_strings(c2, old, new, _affected(c2, t))
+    else:
+        for c in e.iter("effect-instance"):
+            c.set("type", new)
+        # System's layer / layout effect actions: only when no other layer or layout uses the old name
+        others = sum(1 for lay in c2.layouts() for et in lay.el.iter("effect-type") if et.get("name") == old)
+        if not others:
+            _rename_effect_strings(c2, old, new, {"system"})
+    c2.proj.mark_dirty(rel)
     c2.proj.mark_dirty(c2.proj.caproj_name)
 
 
-def move_effect(c2: C2Project, owner: str, name: str, delta: int) -> None:
+def move_effect(c2: C2Project, owner, name: str, delta: int) -> None:
+    kind, _, rel, _ = _fx_owner(c2, owner)
     t, fx, e = _effect_type_el(c2, owner, name)
     items = list(fx)
     i = items.index(e)
@@ -1371,16 +1470,76 @@ def move_effect(c2: C2Project, owner: str, name: str, delta: int) -> None:
         return
     fx.remove(e)
     fx.insert(j, e)
-    order = [x.get("name") for x in fx]
-    for inst, rel in _effect_owner_instances(c2, t):       # instances keep the same order
-        ei = inst.find("effect-instances")
-        if ei is not None:
-            kids = sorted(list(ei), key=lambda c: order.index(c.get("type")) if c.get("type") in order else 99)
-            for c in list(ei):
-                ei.remove(c)
-            ei.extend(kids)
-            c2.proj.mark_dirty(rel)
+    if kind == "type":
+        order = [x.get("name") for x in fx]
+        for inst, irel in _effect_owner_instances(c2, t):       # instances keep the same order
+            ei = inst.find("effect-instances")
+            if ei is not None:
+                kids = sorted(list(ei), key=lambda c: order.index(c.get("type")) if c.get("type") in order else -1)
+                for c in list(ei):
+                    ei.remove(c)
+                ei.extend(kids)
+                c2.proj.mark_dirty(irel)
+    c2.proj.mark_dirty(rel)
     c2.proj.mark_dirty(c2.proj.caproj_name)
+
+
+def _param_target(c2: C2Project, owner, name: str, uid: str | None) -> tuple[ET.Element, str, ET.Element]:
+    """-> (the effect-instance holding the parameters, rel of its file, the effect-type)."""
+    kind, t, rel, _ = _fx_owner(c2, owner)
+    _, _, et = _effect_type_el(c2, owner, name)
+    name = et.get("name")
+    if kind != "type":
+        ei = et.find("effect-instance")
+        if ei is None:
+            ei = ET.SubElement(et, "effect-instance", {"type": name})
+        return ei, rel, et
+    if uid is None:
+        raise EditError("Pick an instance to change its effect parameters.")
+    for inst, irel in _effect_owner_instances(c2, t):
+        if inst.get("uid") == str(uid):
+            eis = _instance_effects(inst)
+            ei = next((c for c in eis if c.get("type") == name), None)
+            if ei is None:
+                ei = ET.SubElement(eis, "effect-instance", {"type": name})
+            return ei, irel, et
+    raise EditError(f"No instance with UID {uid}.")
+
+
+def effect_params(c2: C2Project, cat: Catalog | None, owner, name: str, uid: str | None = None) -> list:
+    """[(uniform, display name, type, value, description)] for an effect on an instance / layer / layout.
+    Values are as stored (percent as 0-1).  Without the effect's definition, only stored values are known."""
+    ei, _, et = _param_target(c2, owner, name, uid) if (uid is not None or isinstance(owner, tuple)) else (None, "", None)
+    if et is None:
+        _, _, et = _effect_type_el(c2, owner, name)
+    x = et.find("effect")
+    d = _effect_def(cat, x.get("id", "") if x is not None else "")
+    stored = {}
+    pe = ei.find("parameters") if ei is not None else None
+    for c in (pe if pe is not None else []):
+        try:
+            stored[c.tag] = float((c.text or "0").strip())
+        except ValueError:
+            pass
+    if d is not None:
+        return [(p.uniform, p.name, p.type, stored.get(p.uniform, p.initial), p.desc) for p in d.params]
+    return [(u, u, "float", v, "") for u, v in sorted(stored.items())]
+
+
+def set_effect_param(c2: C2Project, cat: Catalog | None, owner, name: str, uniform: str, value: float,
+                     uid: str | None = None) -> None:
+    """Set one shader parameter (percent as 0-1) on an instance's, a layer's or a layout's effect."""
+    ei, rel, et = _param_target(c2, owner, name, uid)
+    x = et.find("effect")
+    d = _effect_def(cat, x.get("id", "") if x is not None else "")
+    if d is not None and uniform not in {p.uniform for p in d.params}:
+        raise EditError(f"The effect has no parameter '{uniform}'.")
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        raise EditError("Effect parameters are numbers.") from None
+    _write_params(ei, d, {uniform: value})
+    c2.proj.mark_dirty(rel)
 
 
 # ---- containers -----------------------------------------------------------------------------------------

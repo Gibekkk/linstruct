@@ -352,10 +352,11 @@ class EditTests(unittest.TestCase):
         es = self.c2.event_sheet("Level")
         act = next(a for a in es.el.iter("action") if a.get("name") == "Set max speed")
         act.find("param").text = '"Glowtest"'
-        act.attrib.pop("behavior")          # an action of the object itself (like "Set effect enabled")
+        act.attrib.pop("behavior")          # an action of the object itself
+        act.set("name", "Set effect parameter")
         self.step(lambda: E.rename_effect(self.c2, "Player", "Glowtest", "Shine"))
         self.assertEqual(E.effect_names(self.c2, "Player"), ["Shine"])
-        act = next(a for a in self.c2.event_sheet("Level").el.iter("action") if a.get("name") == "Set max speed")
+        act = next(a for a in self.c2.event_sheet("Level").el.iter("action") if a.get("name") == "Set effect parameter")
         self.assertEqual(act.find("param").text, '"Shine"')
         self.step(lambda: E.add_effect(self.c2, cat, "Player", "glowtest", "Second"))
         self.step(lambda: E.move_effect(self.c2, "Player", "Second", -1))
@@ -365,6 +366,46 @@ class EditTests(unittest.TestCase):
         self.step(lambda: E.delete_effect(self.c2, "Player", "Second"))
         self.step(lambda: E.delete_effect(self.c2, "Player", "Shine"))
         self.assertIsNone(self.c2.object_type("Player").el.find("effects"))
+        self.assertNotIn("glowtest", [c.get("id") for c in self.c2.root.find("used-effects")])
+
+    def test_effect_parameters_and_layer_layout_effects(self):
+        cat = self._effects_cat()
+        self.step(lambda: E.add_effect(self.c2, cat, "Player", "glowtest"))
+        inst = next(i for i in self.c2.layout("Level 1").all_instances() if i.type == "Player")
+        uid = inst.uid
+        ps = E.effect_params(self.c2, cat, "Player", "Glowtest", uid)
+        self.assertEqual([(p[0], p[3]) for p in ps], [("intensity", 0.25), ("radius", 3.0)])
+        self.step(lambda: E.set_effect_param(self.c2, cat, "Player", "Glowtest", "radius", 7.5, uid))
+        inst = next(i for i in self.c2.layout("Level 1").all_instances() if i.uid == uid)
+        pe = next(inst.el.iter("effect-instance")).find("parameters")
+        self.assertEqual([(c.tag, c.text) for c in pe], [("intensity", "0.25"), ("radius", "7.5")])
+        with self.assertRaises(E.EditError):
+            self.step(lambda: E.set_effect_param(self.c2, cat, "Player", "Glowtest", "nope", 1, uid))
+        # layer
+        lay = ("layer", "Level 1", "Main")
+        self.step(lambda: E.add_effect(self.c2, cat, lay, "glowtest", "Haze"))
+        self.step(lambda: E.add_effect(self.c2, cat, lay, "glowtest"))
+        self.assertEqual(E.effect_names(self.c2, lay), ["Haze", "Glowtest"])
+        self.step(lambda: E.set_effect_param(self.c2, cat, lay, "Haze", "intensity", 0.5))
+        self.assertEqual(E.effect_params(self.c2, cat, lay, "Haze")[0][3], 0.5)
+        self.step(lambda: E.move_effect(self.c2, lay, "Glowtest", -1))
+        self.step(lambda: E.rename_effect(self.c2, lay, "Haze", "Mist"))
+        self.assertEqual(E.effect_names(self.c2, lay), ["Glowtest", "Mist"])
+        ly = next(l for l in self.c2.layout("Level 1").el.iter("layer") if l.get("name") == "Main")
+        self.assertEqual(list(ly)[-1].tag, "effects")
+        et = ly.find("effects")[1]
+        self.assertEqual((et.get("name"), et.find("effect").get("id"), et.find("effect-instance").get("type")),
+                         ("Mist", "glowtest", "Mist"))
+        # layout
+        lo = ("layout", "Level 1")
+        self.step(lambda: E.add_effect(self.c2, cat, lo, "glowtest"))
+        self.assertEqual(list(self.c2.layout("Level 1").el)[-1].tag, "effects")
+        # used-effects stays until the last use is gone
+        self.step(lambda: E.delete_effect(self.c2, "Player", "Glowtest"))
+        self.step(lambda: E.delete_effect(self.c2, lay, "Mist"))
+        self.step(lambda: E.delete_effect(self.c2, lay, "Glowtest"))
+        self.assertIn("glowtest", [c.get("id") for c in self.c2.root.find("used-effects")])
+        self.step(lambda: E.delete_effect(self.c2, lo, "Glowtest"))
         self.assertNotIn("glowtest", [c.get("id") for c in self.c2.root.find("used-effects")])
 
     def test_global_flag_is_an_attribute(self):
@@ -388,7 +429,7 @@ GLOW_XML = """<?xml version="1.0" encoding="UTF-8" ?>
     <animated>false</animated>
     <parameters>
         <param><name>Intensity</name><description>How strong</description><type>percent</type>
-            <initial>25</initial><uniform>intensity</uniform></param>
+            <initial>0.25</initial><uniform>intensity</uniform></param>
         <param><name>Radius</name><description>Size</description><type>float</type>
             <initial>3</initial><uniform>radius</uniform></param>
     </parameters>
@@ -445,11 +486,39 @@ class EditThenCompileTests(unittest.TestCase):
             ti = [t[0] for t in pm[3]].index("Enemy")
             insts = [i for lay in pm[5] for layer in lay[6] for i in layer[14] if i[1] == ti]
             self.assertTrue(insts)
-            self.assertEqual(insts[0][0][12], [[0.25, 3.0]])     # percent stored as 0-1
+            self.assertEqual(insts[0][0][12], [[0.25, 3.0]])     # defaults (percent as 0-1)
+            uid = str(insts[0][2])
+            st = proj.begin_edit()
+            E.set_effect_param(c2, cat, "Enemy", "Glowtest", "intensity", 0.9, uid)
+            E.add_effect(c2, cat, ("layer", c2.layouts()[0].name, c2.layouts()[0].el.find("layers")[0].get("name")),
+                         "glowtest", "Wash")
+            E.add_effect(c2, cat, ("layout", c2.layouts()[0].name), "glowtest")
+            E.set_effect_param(c2, cat, ("layout", c2.layouts()[0].name), "Glowtest", "radius", 9)
+            proj.end_edit(st)
+            pm = Compiler(proj, cat).compile().data["project"]
+            insts = {str(i[2]): i for lay in pm[5] for layer in lay[6] for i in layer[14]}
+            self.assertEqual(insts[uid][0][12], [[0.9, 3.0]])
+            self.assertEqual(pm[5][0][6][0][15], [["glowtest", "Wash", [0.25, 3.0]]])
+            self.assertEqual(pm[5][0][8], [["glowtest", "Glowtest", [0.25, 9.0]]])
+
             proj.save()
             Compiler(Project.open(tmp / "e.capx"), CAT).compile()
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_compile_layer_effects_of_real_project(self):
+        f = C2 / "examples" / "WebGL shader 'old TV' effect.capx"
+        if not f.is_file():
+            self.skipTest("example not available")
+        from linstruct.build.compiler import Compiler
+        from linstruct.model.project import Project
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(f, Path(d) / "e.capx")
+            pm = Compiler(Project.open(Path(d) / "e.capx"), CAT).compile().data["project"]
+            fx = [e for lay in pm[5] for ly in lay[6] for e in ly[15]]
+            self.assertEqual([e[0] for e in fx], ["grayscale", "pixellate", "noise", "blurhorizontal", "bulge"])
+            self.assertEqual(fx[0][2], [0.7])
+            self.assertEqual(fx[4][2], [0.7, 0.2])            # radius, scale (sorted when no definition)
 
 
 if __name__ == "__main__":

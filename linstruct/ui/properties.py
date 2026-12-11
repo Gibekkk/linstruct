@@ -578,32 +578,57 @@ class PropertiesView(QTreeWidget):
             g = self._group("Behaviors")
             self._link(g, "Behaviors", "Add / edit", lambda: self.actions.edit_behaviors(inst.type))
 
+    FALLBACKS = ["Normal", "Additive", "XOR", "Copy", "Destination over", "Source in", "Destination in",
+                 "Source out", "Destination out", "Source atop", "Destination atop", "Destroy"]
+
     def _effect_rows(self, inst: Instance, rel: str) -> None:
-        names = E.effect_names(self.ctx.c2, inst.type)
-        if not names and inst.el.find("effect-fallback") is None:
+        c2 = self.ctx.c2
+        owners = [f.get("name", "") for f in E.families_of(c2, inst.type)] + [inst.type]
+        if not any(E.effect_names(c2, o) for o in owners) and inst.el.find("effect-fallback") is None:
             return
         g = self._group("Effects")
-        effects = getattr(self.ctx.catalog, "effects", {}) or {}
-        t = E.type_el(self.ctx.c2, inst.type)
-        for et in (t.find("effects") if t is not None and t.find("effects") is not None else []):
-            e = et.find("effect")
-            d = effects.get(e.get("id", "")) if e is not None else None
-            ps = ", ".join(f"{p.name} {fmt_num(p.initial)}{'%' if p.type == 'percent' else ''}" for p in d.params) if d else ""
-            self._add(g, Row(et.get("name", ""), ps or (d.name if d else e.get("id", "") if e is not None else ""), "ro",
-                             tip="Initial parameters; change them at run time with 'Set effect parameter'"))
-        fb = inst.el.find("effect-fallback")
-        if fb is not None:
-            opts = ["Normal", "Additive", "XOR", "Copy", "Destination over", "Source in", "Destination in",
-                    "Source out", "Destination out", "Source atop", "Destination atop", "Destroy"]
-            try:
-                i = int(float(fb.text or 0))
-            except ValueError:
-                i = 0
-            self._add(g, Row("Fallback", opts[min(i, len(opts) - 1)], "combo", opts,
-                             lambda v: self._set(rel, inst.el, "effect-fallback", "effect fallback")(str(opts.index(v))),
-                             tip="Blend mode used when WebGL (and so the effects) isn't available"))
+        for o in owners:
+            self._fx_param_rows(g, o, inst.uid, inherited=o != inst.type)
+        self._fallback_row(g, rel, inst.el)
         if self.actions is not None:
             self._link(g, "Effects", "Add / edit", lambda: self.actions.edit_effects(inst.type))
+
+    def _fx_param_rows(self, g, owner, uid=None, inherited: bool = False) -> None:
+        """One row per effect, then its parameters (editable; percent shown as 0-100)."""
+        c2, cat = self.ctx.c2, self.ctx.catalog
+        effects = getattr(cat, "effects", {}) or {}
+        for name in E.effect_names(c2, owner):
+            eid = E.effect_id(c2, owner, name)
+            d = effects.get(eid)
+            self._add(g, Row(name, (d.name if d else eid) + (f" (from {owner})" if inherited else ""), "ro",
+                             tip=(d.desc if d else "This effect isn't in your Construct 2 folder (effects/)")))
+            try:
+                params = E.effect_params(c2, cat, owner, name, uid)
+            except E.EditError:
+                params = []
+            for uniform, pname, ptype, value, desc in params:
+                pct = ptype == "percent"
+
+                def commit(v, uniform=uniform, pct=pct, name=name):
+                    val = float(v) / 100 if pct else float(v)
+                    self._edit("Set effect parameter",
+                               lambda: E.set_effect_param(self.ctx.c2, self.ctx.catalog, owner, name, uniform, val, uid))
+                self._add(g, Row(f"    {pname}", fmt_num(round(value * 100, 4) if pct else value), "number",
+                                 commit=commit, tip=(desc + (" (percent)" if pct else "")).strip()))
+
+    def _fallback_row(self, g, rel: str, el) -> None:
+        fb = el.find("effect-fallback")
+        if fb is None:
+            return
+        opts = self.FALLBACKS
+        try:
+            i = int(float(fb.text or 0))
+        except ValueError:
+            i = 0
+        i = i if 0 <= i < len(opts) else 0
+        self._add(g, Row("Fallback", opts[i], "combo", opts,
+                         lambda v: self._set(rel, el, "effect-fallback", "effect fallback")(str(opts.index(v))),
+                         tip="Blend mode used when WebGL (and so the effects) isn't available"))
 
     def _instances(self, insts: list[Instance]) -> None:
         g = self._group(f"{len(insts)} instances selected")
@@ -698,6 +723,11 @@ class PropertiesView(QTreeWidget):
         if m is not None:
             self._add(g, Row("Margin X", child_text(m, "horizontal"), "number", commit=self._set(rel, m, "horizontal", "margin")))
             self._add(g, Row("Margin Y", child_text(m, "vertical"), "number", commit=self._set(rel, m, "vertical", "margin")))
+        g = self._group("Effects")
+        self._fx_param_rows(g, ("layout", name))
+        if a is not None:
+            self._link(g, "Effects", f"Add / edit ({len(E.effect_names(self.ctx.c2, ('layout', name)))})",
+                       lambda: a.edit_effects(("layout", name)))
         g = self._group("Layers")
         for l in reversed(lay.layers()):
             ln = l.name
@@ -756,6 +786,13 @@ class PropertiesView(QTreeWidget):
         self._add(g, Row("Blend mode", opts[min(bi, len(opts) - 1)], "combo", opts,
                          lambda v: self._set(rel, el, "blend-mode", "blend mode")(str(opts.index(v)))))
         self._add(g, Row("Instances", str(len(layer.instances())), "ro"))
+        g = self._group("Effects")
+        owner = ("layer", layname, lname)
+        self._fx_param_rows(g, owner)
+        self._fallback_row(g, rel, el)
+        if a is not None:
+            self._link(g, "Effects", f"Add / edit ({len(E.effect_names(self.ctx.c2, owner))})",
+                       lambda: a.edit_effects(owner))
         if a is not None:
             g = self._group("Layer")
             self._link(g, "", "Move up", lambda: a.move_layer(layname, lname, 1))

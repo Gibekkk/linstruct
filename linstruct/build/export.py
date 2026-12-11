@@ -9,9 +9,9 @@ from .html5 import BuildError, Html5Build, build_export, find_java
 
 
 def export_html5(proj: Project, install: str, out_dir: str | Path, *, minify: bool = False, obfuscate: bool = False,
-                 catalog: Catalog | None = None, progress=None) -> Html5Build:
+                 spritesheets: bool = True, catalog: Catalog | None = None, progress=None) -> Html5Build:
     return build_export(proj, catalog or Catalog.load(install), install, Path(out_dir), minify=minify,
-                        obfuscate=obfuscate, progress=progress)
+                        obfuscate=obfuscate, spritesheets=spritesheets, progress=progress)
 
 
 __all__ = ["export_html5", "BuildError", "find_java"]

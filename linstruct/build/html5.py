@@ -171,6 +171,11 @@ def dependency_files(cat: Catalog, build: Build) -> list[Path]:
 # ---- writing ----------------------------------------------------------------------------------------
 
 def write_assets(proj: Project, build: Build, out: Path, written: list[str]) -> None:
+    for name, data in build.generated.items():
+        dst = out / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+        written.append(name)
     for a in build.images + build.media + build.files:
         data = proj.files.get(a.src)
         if data is None:
@@ -393,7 +398,7 @@ def closure_compile(install: Path, script: Path, out: Path, *, advanced: bool = 
 
 
 def build_export(proj: Project, cat: Catalog, install: str | Path, out: Path, *, minify: bool = False,
-                 obfuscate: bool = False, progress=None) -> Html5Build:
+                 obfuscate: bool = False, spritesheets: bool = True, progress=None) -> Html5Build:
     """Web (HTML5) export with Construct 2's page template; optional Closure minify/obfuscation."""
     install = Path(install)
     ex = exporter_dir(install)
@@ -406,6 +411,10 @@ def build_export(proj: Project, cat: Catalog, install: str | Path, out: Path, *,
         build = Compiler(proj, cat, export=True, rename_types=True).compile()
     except CompileError as e:
         raise BuildError(str(e)) from None
+    if spritesheets:
+        step("Packing sprite sheets")
+        from .spritesheet import pack
+        build.warnings += pack(proj, build)
     out.mkdir(parents=True, exist_ok=True)
     res = Html5Build(out, build, warnings=list(build.warnings))
     w = res.files

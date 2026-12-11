@@ -108,7 +108,7 @@ class Actions:
         if imgs:
             self._edit("Replace image", lambda: E.set_texture(self.c2, name, imgs[0]))
 
-    def edit_effects(self, owner: str) -> None:
+    def edit_effects(self, owner) -> None:
         EffectsDialog(self.ctx, owner, self.parent).exec()
 
     def edit_container(self, name: str) -> None:

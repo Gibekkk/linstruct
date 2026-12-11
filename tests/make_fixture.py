@@ -152,7 +152,6 @@ LAYOUT = """
         <vertical>500</vertical>
     </margins>
     <unbounded-scrolling>0</unbounded-scrolling>
-    <effects />
     <layers>
         <layer name="Layer 0" sid="742591034568253">
             <initially-visible>1</initially-visible>
@@ -200,6 +199,7 @@ LAYOUT = """
         </layer>
     </layers>
     <nonworld-instances />
+    <effects />
 </c2layout>
 """
 
@@ -413,7 +413,6 @@ RICH_LAYOUT = "\n".join([
     "    <size>\n        <width>3000</width>\n        <height>1080</height>\n    </size>",
     "    <margins>\n        <horizontal>500</horizontal>\n        <vertical>500</vertical>\n    </margins>",
     "    <unbounded-scrolling>0</unbounded-scrolling>",
-    "    <effects />",
     "    <layers>",
     _layer("Background", "100000000000011", [], bg="120,180,255", px=0.5),
     _layer("Main", "100000000000012", [
@@ -427,6 +426,7 @@ RICH_LAYOUT = "\n".join([
     _layer("Debug", "100000000000014", [], visible=0, transparent=1),
     "    </layers>",
     "    <nonworld-instances />",
+    "    <effects />",
     "</c2layout>",
 ])
 

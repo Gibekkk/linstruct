@@ -666,46 +666,96 @@ class AddEffectDialog(QDialog):
 
 
 class EffectsDialog(QDialog):
-    def __init__(self, ctx: Context, owner: str, parent=None):
+    """Effects of an object type / family (name), a layer (("layer", layout, layer)) or a layout
+    (("layout", layout)).  Layer and layout effect parameters are edited here; object effect
+    parameters are per instance, in the Properties bar."""
+
+    def __init__(self, ctx: Context, owner, parent=None):
         super().__init__(parent)
         self.ctx, self.owner = ctx, owner
-        self.setWindowTitle(f"{owner}: effects")
-        self.resize(480, 340)
+        self.per_instance = not isinstance(owner, tuple)
+        label = owner if self.per_instance else (f"Layer {owner[2]}" if owner[0] == "layer" else f"Layout {owner[1]}")
+        self.setWindowTitle(f"{label}: effects")
+        self.resize(560, 380)
         self.list = QListWidget()
         self.list.itemDoubleClicked.connect(lambda _it: self._rename())
+        self.list.currentItemChanged.connect(lambda *_: self._show_params())
         row, _ = _buttons(("Add…", self._add), ("Rename…", self._rename), ("Delete", self._delete),
                           ("Move up", lambda: self._move(-1)), ("Move down", lambda: self._move(1)),
                           (None, None), ("Close", self.accept))
         lay = QVBoxLayout(self)
         n = len(getattr(ctx.catalog, "effects", {}) or {})
-        lay.addWidget(QLabel("Effects are WebGL shaders drawn on every instance, in this order. "
-                             "Change their parameters while the game runs with the 'Set effect parameter' action." +
-                             ("" if n else "<br><b>No effects were found in your Construct 2 folder (effects/).</b>")))
-        lay.itemAt(0).widget().setWordWrap(True)
-        lay.addWidget(self.list, 1)
+        where = ("every instance; set each instance's parameters in the Properties bar" if self.per_instance
+                 else "the whole layer" if owner[0] == "layer" else "the whole layout")
+        info = QLabel(f"Effects are WebGL shaders drawn on {where}, in this order. "
+                      "Change parameters while the game runs with the 'Set effect parameter' actions." +
+                      ("" if n else "<br><b>No effects were found in your Construct 2 folder (effects/).</b>"))
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        mid = QHBoxLayout()
+        mid.addWidget(self.list, 1)
+        self.params_box = QWidget()
+        self.params = QFormLayout(self.params_box)
+        if not self.per_instance:
+            mid.addWidget(self.params_box, 1)
+        lay.addLayout(mid, 1)
         lay.addLayout(row)
         self.refresh()
 
     def refresh(self) -> None:
-        t = E.type_el(self.ctx.c2, self.owner)
-        if t is None:
+        try:
+            E._fx_owner(self.ctx.c2, self.owner)
+        except E.EditError:
             self.close()
             return
         cur = self.list.currentItem().data(ROLE) if self.list.currentItem() else None
+        self.list.blockSignals(True)
         self.list.clear()
         effects = getattr(self.ctx.catalog, "effects", {}) or {}
-        fx = t.find("effects")
-        for et in (fx if fx is not None else []):
-            e = et.find("effect")
-            eid = e.get("id", "") if e is not None else ""
+        for name in E.effect_names(self.ctx.c2, self.owner):
+            eid = E.effect_id(self.ctx.c2, self.owner, name)
             d = effects.get(eid)
-            it = QListWidgetItem(f"{et.get('name')}   ({d.name if d else eid})")
-            it.setData(ROLE, et.get("name"))
+            it = QListWidgetItem(f"{name}   ({d.name if d else eid})")
+            it.setData(ROLE, name)
             if d is None:
                 it.setToolTip("This effect is not in your Construct 2 folder; it is kept but can't be previewed.")
             self.list.addItem(it)
-            if et.get("name") == cur:
+            if name == cur:
                 self.list.setCurrentItem(it)
+        if self.list.currentItem() is None and self.list.count():
+            self.list.setCurrentRow(0)
+        self.list.blockSignals(False)
+        self._show_params()
+
+    def _show_params(self) -> None:
+        if self.per_instance:
+            return
+        while self.params.rowCount():
+            self.params.removeRow(0)
+        n = self._sel()
+        if not n:
+            return
+        try:
+            ps = E.effect_params(self.ctx.c2, self.ctx.catalog, self.owner, n)
+        except E.EditError:
+            return
+        if not ps:
+            self.params.addRow(QLabel("No parameters."))
+        for uniform, pname, ptype, value, desc in ps:
+            pct = ptype == "percent"
+            sp = QDoubleSpinBox()
+            sp.setRange(-1e9, 1e9)
+            sp.setDecimals(4)
+            sp.setValue(value * 100 if pct else value)
+            sp.setSuffix(" %" if pct else "")
+            sp.setToolTip(desc)
+            sp.setKeyboardTracking(False)
+            sp.valueChanged.connect(lambda v, u=uniform, pct=pct, n=n: self._set_param(n, u, v / 100 if pct else v))
+            self.params.addRow(pname, sp)
+
+    def _set_param(self, name: str, uniform: str, value: float) -> None:
+        do_edit(self.ctx, self, "Set effect parameter",
+                lambda: E.set_effect_param(self.ctx.c2, self.ctx.catalog, self.owner, name, uniform, value))
 
     def _sel(self):
         it = self.list.currentItem()

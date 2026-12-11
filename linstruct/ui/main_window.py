@@ -677,6 +677,7 @@ class MainWindow(QMainWindow):
         act.setEnabled(bool(sel))
         m.addAction("Unlock layer" if locked else "Lock layer",
                     lambda: (v.set_layer_locked(name, not locked), self._fill_layers()))
+        m.addAction("Layer effects…", lambda: a.edit_effects(("layer", lay, name)))
         m.addAction("Properties", lambda: self.props.show_target(LayerRef(v.layout.rel, name)))
         m.exec(self.layers.mapToGlobal(pos))
 
@@ -825,6 +826,7 @@ class MainWindow(QMainWindow):
             m.addAction(ico("edit-copy"), "Duplicate…", lambda: a.duplicate_layout(name))
             m.addAction(ico("edit-delete"), "Delete…", lambda: a.delete_layout(name))
             m.addAction("Set as first layout", lambda: a.set_first_layout(name))
+            m.addAction("Layout effects…", lambda: a.edit_effects(("layout", name)))
             self._folder_menu(m, "Move to folder", "layouts", name)
             m.addSeparator()
             m.addAction("Properties", lambda: self.props.show_target(obj))
@@ -941,7 +943,12 @@ class MainWindow(QMainWindow):
                     m.addAction(f"Edit image of {t}…", lambda: a.edit_texture(t))
                 m.addAction(f"Instance variables of {t}…", lambda: a.edit_variables(t))
                 m.addAction(f"Behaviors of {t}…", lambda: a.edit_behaviors(t))
+                m.addAction(f"Effects of {t}…", lambda: a.edit_effects(t))
         m.addSeparator()
+        if v.current_layer:
+            m.addAction(f"Effects of layer {v.current_layer}…",
+                        lambda: a.edit_effects(("layer", v.layout.name, v.current_layer)))
+        m.addAction("Layout effects…", lambda: a.edit_effects(("layout", v.layout.name)))
         m.addAction("Layout properties", lambda: self.props.show_target(v.layout))
         m.exec(global_pos)
 
@@ -1017,7 +1024,7 @@ class MainWindow(QMainWindow):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             res = export_html5(self.ctx.proj, self.ctx.c2_install, out, minify=o["minify"], obfuscate=o["obfuscate"],
-                               catalog=self.catalog, progress=step)
+                               spritesheets=o.get("spritesheets", True), catalog=self.catalog, progress=step)
         except (BuildError, OSError) as e:
             QApplication.restoreOverrideCursor()
             prog.close()

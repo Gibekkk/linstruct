@@ -146,6 +146,9 @@ class Build:
     files: list[Asset] = field(default_factory=list)      # project files ("Files" folder)
     dependencies: list[str] = field(default_factory=list) # extra scripts from plugin settings
     warnings: list[str] = field(default_factory=list)
+    # export only: {type name: [(frame entry, image path in the project)]} for sprite sheets
+    sprite_frames: dict = field(default_factory=dict)
+    generated: dict = field(default_factory=dict)         # {build file name: bytes} made at export
 
 
 class Compiler(E.Resolver):
@@ -164,6 +167,7 @@ class Compiler(E.Resolver):
         self.warnings: list[str] = []
         self.images: list[Asset] = []
         self._img_names: set[str] = set()
+        self.sprite_frames: dict = {}
         self._props_cache: dict[tuple[str, str], list[Prop]] = {}
 
     # objref table
@@ -285,7 +289,8 @@ class Compiler(E.Resolver):
         for pid in plugin_ids:
             dep = self.addon("plugin", pid).settings.get("dependency", "")
             deps += [d.strip() for d in dep.split(";") if d.strip()]
-        return Build({"project": pm}, self.refs, plugin_ids, beh_ids, self.images, media, files, deps, self.warnings)
+        return Build({"project": pm}, self.refs, plugin_ids, beh_ids, self.images, media, files, deps, self.warnings,
+                     self.sprite_frames)
 
     def first_layout_is_override(self) -> bool:
         return False
@@ -361,15 +366,43 @@ class Compiler(E.Resolver):
         fx = t.el.find("effects")
         return [e for e in fx if e.tag == "effect-type"] if fx is not None else []
 
-    def effect_params(self, t) -> list:
-        """Initial shader parameters of each of the type's effects (percent values as 0-1)."""
+    def all_effect_types(self, t) -> list:
+        """Family effects first, then the type's own: the order the runtime gives instances."""
         out = []
-        effects = getattr(self.cat, "effects", {}) or {}
-        for et in self.effect_types(t):
-            e = et.find("effect")
-            d = effects.get(e.get("id", "")) if e is not None else None
-            out.append([p.initial / 100.0 if p.type == "percent" else p.initial for p in d.params] if d else [])
+        if isinstance(t, ObjectType):
+            for f in self.families_of.get(t.name, []):
+                out += self.effect_types(f)
+        return out + self.effect_types(t)
+
+    def fx_values(self, et: ET.Element, ei: ET.Element | None) -> list:
+        """Shader parameter values of one effect: stored ones, else the effect's defaults.
+        Construct 2 stores them like the runtime uses them (percent as 0-1)."""
+        x = et.find("effect")
+        eid = x.get("id", "") if x is not None else ""
+        stored = {}
+        pe = ei.find("parameters") if ei is not None else None
+        for c in (pe if pe is not None else []):
+            stored[c.tag] = _num((c.text or "0").strip())
+        d = (getattr(self.cat, "effects", {}) or {}).get(eid)
+        if d is not None:
+            return [stored.get(p.uniform, p.initial) for p in d.params]
+        return [stored[k] for k in sorted(stored)]
+
+    def fx_entries(self, owner: ET.Element) -> list:
+        """[id, name, params] of a layer's or layout's effects."""
+        fx = owner.find("effects")
+        out = []
+        for et in (fx if fx is not None else []):
+            if et.tag != "effect-type":
+                continue
+            x = et.find("effect")
+            out.append([x.get("id", "") if x is not None else "", et.get("name", ""),
+                        self.fx_values(et, et.find("effect-instance"))])
         return out
+
+    def instance_fx(self, t, inst: ET.Element) -> list:
+        eis = {c.get("type"): c for c in inst.iter("effect-instance")}
+        return [self.fx_values(et, eis.get(et.get("name"))) for et in self.all_effect_types(t)]
 
     def _beh_sid(self, t, name: str) -> str:
         for bt in t.el.iter("behavior-type"):
@@ -424,6 +457,8 @@ class Compiler(E.Resolver):
                             poly += [x - hx, y - hy]
             out_frames.append([name, len(data), 0, 0, 0, 0, _num(fe.get("duration"), 1) if fe is not None else 1,
                                hx, hy, pts, poly, 0])
+            if self.export and t.plugin == "Sprite":
+                self.sprite_frames.setdefault(t.name, []).append((out_frames[-1], src))
         return [an.name, _num(el.get("speed"), 5), el.get("loop") == "1", int(_num(el.get("repeatcount"), 1)),
                 int(_num(el.get("repeatto"), 0)), el.get("pingpong") == "1", _sid(el.get("sid"), f"anim:{t.name}:{an.name}"),
                 out_frames]
@@ -454,7 +489,7 @@ class Compiler(E.Resolver):
         w, h = lay.size
         return [lay.name, _num(w), _num(h), child_text(el, "unbounded-scrolling", "0") == "1",
                 child_text(el, "event-sheet") or None, _sid(el.get("sid") or child_text(el, "sid"), f"layout:{lay.name}"),
-                layers, nonworld, []]
+                layers, nonworld, self.fx_entries(el)]
 
     def layer_entry(self, i: int, ly: ET.Element) -> list:
         bg = [int(_num(x)) for x in (child_text(ly, "background-color", "255,255,255").split(",") + ["255"] * 3)[:3]]
@@ -467,12 +502,17 @@ class Compiler(E.Resolver):
             e = self.instance_entry(inst, world=True)
             if e is not None:
                 insts.append(e)
-        blend = child_text(ly, "blend-mode", "Normal").lower()
+        blend = child_text(ly, "blend-mode", "0").strip().lower()      # a number (older files: a name)
+        blend = BLEND.index(blend) if blend in BLEND else int(_num(blend))
+        fallback = int(_num(child_text(ly, "effect-fallback", "0")))
+        if not 0 <= fallback <= len(BLEND):             # 0-10 blend modes, 11 'destroy'
+            fallback = 0                                # some files hold garbage here
+        zoom = child_text(ly, "zoom-rate") or child_text(ly, "scale-rate") or "1"
         return [ly.get("name", f"Layer {i}"), i, _sid(ly.get("sid") or child_text(ly, "sid"), f"layer:{id(ly)}"),
                 child_text(ly, "initially-visible", "1") == "1", bg, child_text(ly, "transparent", "0") == "1",
                 px, py, _num(child_text(ly, "opacity", "1"), 1), child_text(ly, "force-own-texture", "0") == "1",
-                child_text(ly, "use-render-cells", "0") == "1", _num(child_text(ly, "scale-rate", "1"), 1),
-                BLEND.index(blend) if blend in BLEND else 0, 0, insts, []]
+                child_text(ly, "use-render-cells", "0") == "1", _num(zoom, 1),
+                blend if 0 <= blend < len(BLEND) else 0, fallback, insts, self.fx_entries(ly)]
 
     def instance_entry(self, inst: ET.Element, world: bool) -> list | None:
         tname = inst.get("type", "")
@@ -526,7 +566,7 @@ class Compiler(E.Resolver):
         fallback = int(_num(child_text(inst, "effect-fallback", "0")))
         angle = g("angle", 0)
         wm = [g("x"), g("y"), g("z"), g("width", 0), g("height", 0), g("depth"),
-              angle, g("opacity", 1), hx, hy, blend, fallback, self.effect_params(t)]      # angle is in radians
+              angle, g("opacity", 1), hx, hy, blend, fallback, self.instance_fx(t, inst)]  # angle is in radians
         if t.plugin == "Tilemap":
             tm = self._tilemap(inst)
             if tm is not None:

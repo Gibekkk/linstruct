@@ -38,6 +38,9 @@ class ExportDialog(QDialog):
         self.obfuscate = QCheckBox("Obfuscate script (advanced optimisations: renames everything)")
         self.minify.setChecked(s.value("export_minify", "true") == "true" and has_java)
         self.obfuscate.setChecked(s.value("export_obfuscate", "true") == "true" and has_java)
+        self.sheets = QCheckBox("Pack sprite frames into sprite sheets (fewer files, faster loading)")
+        self.sheets.setChecked(s.value("export_spritesheets", "true") == "true")
+        bv.addWidget(self.sheets)
         bv.addWidget(self.minify)
         bv.addWidget(self.obfuscate)
         if not has_java:
@@ -67,6 +70,7 @@ class ExportDialog(QDialog):
             return
         s = QSettings("Linstruct", "Linstruct")
         s.setValue("export_dir", self.folder.text().strip())
+        s.setValue("export_spritesheets", "true" if self.sheets.isChecked() else "false")
         if self.minify.isEnabled():
             s.setValue("export_minify", "true" if self.minify.isChecked() else "false")
             s.setValue("export_obfuscate", "true" if self.obfuscate.isChecked() else "false")
@@ -74,4 +78,4 @@ class ExportDialog(QDialog):
 
     def options(self) -> dict:
         return {"out_dir": self.folder.text().strip(), "minify": self.minify.isChecked(),
-                "obfuscate": self.obfuscate.isChecked()}
+                "obfuscate": self.obfuscate.isChecked(), "spritesheets": self.sheets.isChecked()}

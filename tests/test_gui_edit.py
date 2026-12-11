@@ -272,6 +272,29 @@ class GuiEdit(unittest.TestCase):
         labels = [r.label for r in self.w.props.rows]
         self.assertIn("Glowtest", labels)
         self.assertIn("Fallback", labels)
+        # per-instance parameter from the Properties bar (percent shown as 0-100)
+        row = next(r for r in self.w.props.rows if r.label.strip() == "Intensity")
+        self.assertEqual(row.value, "25")
+        row.commit("80")
+        self.pump()
+        self.assertEqual(E.effect_params(self.c2, self.w.ctx.catalog, "Player", "Glowtest", inst.uid)[0][3], 0.8)
+        self.w.ctx.undo.undo()
+        self.pump()
+        self.assertEqual(E.effect_params(self.c2, self.w.ctx.catalog, "Player", "Glowtest", inst.uid)[0][3], 0.25)
+        # layer effects: dialog with a parameter editor, and rows in the layer's properties
+        owner = ("layer", "Level 1", "Main")
+        self.edit(lambda: E.add_effect(self.c2, self.w.ctx.catalog, owner, "glowtest"))
+        ld = EffectsDialog(self.w.ctx, owner, self.w)
+        self.assertEqual(ld.list.count(), 1)
+        self.assertEqual(ld.params.rowCount(), 2)
+        spin = ld.params.itemAt(0, ld.params.ItemRole.FieldRole).widget()
+        spin.setValue(50)
+        self.pump()
+        self.assertEqual(E.effect_params(self.c2, self.w.ctx.catalog, owner, "Glowtest")[0][3], 0.5)
+        from linstruct.ui.properties import LayerRef
+        self.w.props.show_target(LayerRef("Layouts/Level 1.xml", "Main"))
+        self.pump()
+        self.assertTrue(any(r.label.strip() == "Intensity" and r.value == "50" for r in self.w.props.rows))
         cd = ContainerDialog(self.w.ctx, "Player", self.w)
         for i in range(cd.list.count()):
             if cd.list.item(i).data(0x0100) == "Score":

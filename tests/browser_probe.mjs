@@ -28,6 +28,10 @@ await send("Runtime.enable");
 await send("Page.navigate", { url });
 await sleep(Number(waitMs));
 const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true });
+if (process.env.SHOT) {
+  const shot = await send("Page.captureScreenshot", { format: "png" });
+  (await import("node:fs")).writeFileSync(process.env.SHOT, Buffer.from(shot.data, "base64"));
+}
 console.log(JSON.stringify({ value: r.result?.value ?? null, errors }));
 ws.close(); p.kill();
 process.exit(0);

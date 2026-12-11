@@ -19,7 +19,7 @@ Construct 2 without conversion.
 
 ## Status
 
-Early (v0.4), but usable: it has been tested round-tripping real Construct 2
+Early (v0.5), but usable: it has been tested round-tripping real Construct 2
 projects byte for byte, and with a Construct 2 install available it can
 preview, debug and export (HTML5) games using Construct 2's own runtime. Always
 keep backups of your projects (Linstruct also keeps a `.bak` of every file it
@@ -47,8 +47,9 @@ overwrites).
   project (Shift+F5, File menu) open in your browser from a local preview server, with
   unsaved changes included.
 - Export to an HTML5 website with Construct 2's page template, offline support
-  files and icons; optionally minified and obfuscated with the Closure Compiler
-  from the Construct 2 install (needs Java; the Nix package includes it).
+  files, icons and sprite sheets; optionally minified and obfuscated with the
+  Closure Compiler from the Construct 2 install (needs Java; the Nix package
+  includes it).
 - The project compiler is tested against data Construct 2 itself generated.
 
 **Layout editor**
@@ -90,8 +91,8 @@ Properties bar, the Layers bar, the layout's right-click menu and the ribbon)
   content, flip, rotate, zoom, pixel grid, its own undo. Or edit in your own
   image editor with live reload.
 - Effects (WebGL shaders from your Construct 2 install's `effects/` folder) on
-  object types and families: add, rename, delete, reorder; the fallback blend
-  mode per instance.
+  object types, families, layers and layouts: add, rename, delete, reorder,
+  and edit their parameters (per instance for objects); fallback blend modes.
 - Containers: pick the objects created, picked and destroyed together; placing
   one places the others.
 - Layouts and event sheets: add (optionally with an event sheet), rename,
@@ -189,11 +190,7 @@ Minifying or obfuscating an export needs `java` on your PATH.
 
 ## Not yet supported
 
-- Export platforms other than HTML5 website (Cordova, NW.js, …); sprite sheet
-  packing (each animation frame is exported as its own image).
-- Layer and layout effects, and per-instance effect parameters (instances use
-  each effect's default parameters; change them while the game runs with
-  "Set effect parameter"). Existing ones in a project are kept.
+- Export platforms other than HTML5 website (Cordova, NW.js, …).
 - Construct 3 projects (`.c3p`) — different format.
 
 ## Development
@@ -208,9 +205,11 @@ Construct 2's own output run when a Construct 2 install is in `c2-reference/`
 (git-ignored) or `$LINSTRUCT_C2`. Put real projects in
 `samples/` (git-ignored) and every `samples/**/*.capx` is also tested: opened
 in the full editor, edited, saved, re-opened, fully undone, and compared byte
-for byte with the original. `tests/test_browser.py` runs a preview and an
-HTML5 export of an edited project in headless Chromium when Node.js and a
-Chromium (`$LINSTRUCT_CHROME`, or Playwright's headless shell) are available.
+for byte with the original. `tests/test_browser.py` runs a preview and HTML5
+exports (plain, sprite-sheeted, and with Java also minified and obfuscated) of
+an edited project in headless Chromium when Node.js and a Chromium
+(`$LINSTRUCT_CHROME`, or Playwright's headless shell) are available; point
+`$LINSTRUCT_JAVA` at a `java` binary that isn't on `PATH`.
 
 Project layout:
 
