@@ -8,17 +8,18 @@ sys.path.insert(0, str(ROOT))
 
 from linstruct.model.aces import Catalog, describe, parse_edittime  # noqa: E402
 
-# Shaped like a C2 SDK edittime.js (comments, flags with |, concatenated strings)
-MOUSE = r'''
+# An invented plugin, written for this test, in the shape of a Construct 2
+# SDK edittime.js (comments, flags joined with |, concatenated strings).
+LAMP = r'''
 function GetPluginSettings()
 {
 	return {
-		"name":			"Mouse",
-		"id":			"Mouse",
-		"version":		"1.0",
-		"description":	"Retrieve information about the mouse input.",
-		"author":		"Scirra",
-		"category":		"Input",
+		"name":			"Lamp",
+		"id":			"TestLamp",
+		"version":		"0.1",
+		"description":	"A pretend lamp used by Linstruct's tests.",
+		"author":		"linstruct",
+		"category":		"Testing",
 		"type":			"object",			// not in layout
 		"flags":		pf_singleglobal
 	};
@@ -26,33 +27,33 @@ function GetPluginSettings()
 
 ////////////////////////////////////////
 // Conditions
-AddComboParamOption("Left");
-AddComboParamOption("Middle");
-AddComboParamOption("Right");
-AddComboParam("Mouse button", "Select the mouse button to check for.");
-AddComboParamOption("Clicked");
-AddComboParamOption("Double-clicked");
-AddComboParam("Click type", "Select whether to check for a single or double click.");
-AddCondition(0,	cf_trigger, "On click", "Mouse", "On {0} button {1}", "Triggered when a mouse button is clicked.", "OnClick");
+AddComboParamOption("Red");
+AddComboParamOption("Green");
+AddComboParamOption("Blue");
+AddComboParam("Colour", "Which colour.");
+AddComboParamOption("Lit");
+AddComboParamOption("Flickering");
+AddComboParam("State", "Which state.");
+AddCondition(0,	cf_trigger, "On switched", "Lamp", "On {0} lamp {1}", "Fires when the lamp changes.", "OnSwitched");
 
-AddComboParamOption("Left");
-AddComboParamOption("Middle");
-AddComboParamOption("Right");
-AddComboParam("Mouse button", "Select the mouse button to check for.");
-AddComboParamOption("Clicked");
-AddComboParamOption("Double-clicked");
-AddComboParam("Click type", "Select whether to check for a single or double click.");
-AddObjectParam("Object clicked", "Choose the object to check for being clicked.");
-AddCondition(6, cf_trigger, "On object clicked", "Mouse", "On {0} button {1} on {2}", "Triggered " + "when an object is clicked.", "OnObjectClicked");
+AddComboParamOption("Red");
+AddComboParamOption("Green");
+AddComboParamOption("Blue");
+AddComboParam("Colour", "Which colour.");
+AddComboParamOption("Lit");
+AddComboParamOption("Flickering");
+AddComboParam("State", "Which state.");
+AddObjectParam("Target", "The object it shines on.");
+AddCondition(6, cf_trigger, "On shine at", "Lamp", "On {0} lamp {1} at {2}", "Fires " + "when the lamp shines at an object.", "OnShineAt");
 
-AddObjectParam("Object", "Choose the object to check if the mouse cursor is over.");
-AddCondition(2, cf_none, "Cursor is over object", "Cursor", "Cursor is over {0}", "Check if the mouse cursor is over an object.", "IsOverObject");
+AddObjectParam("Object", "The object to test.");
+AddCondition(2, cf_none, "Is lighting object", "Light", "Is lighting {0}", "True while an object is lit.", "IsLighting");
 
 AddCmpParam("Comparison", "How to compare.");
 AddNumberParam("Value", "Value to compare to.");
-AddCondition(9, cf_none, "Compare X", "Cursor", "{my} X {0} {1}", "Compare the cursor X.", "CompareX");
+AddCondition(9, cf_none, "Compare brightness", "Light", "{my} brightness {0} {1}", "Compare brightness.", "CompareBrightness");
 
-AddExpression(0, ef_return_number | ef_variadic_parameters, "Get mouse X", "Cursor", "X", "Get the mouse cursor X.");
+AddExpression(0, ef_return_number | ef_variadic_parameters, "Get brightness", "Light", "Brightness", "Current brightness.");
 
 ACESDone();
 AddCondition(99, cf_none, "after done", "x", "x", "x", "x");
@@ -61,31 +62,27 @@ AddCondition(99, cf_none, "after done", "x", "x", "x", "x");
 
 class Aces(unittest.TestCase):
     def test_parse(self):
-        a = parse_edittime(MOUSE, "plugin")
-        self.assertEqual(a.id, "Mouse")
-        self.assertEqual(a.settings["category"], "Input")
+        a = parse_edittime(LAMP, "plugin")
+        self.assertEqual(a.id, "TestLamp")
+        self.assertEqual(a.settings["category"], "Testing")
         self.assertEqual(sorted(a.conditions), [0, 2, 6, 9])          # 99 is after ACESDone
         c = a.conditions[6]
-        self.assertEqual(c.list_name, "On object clicked")
+        self.assertEqual(c.list_name, "On shine at")
         self.assertEqual([p.kind for p in c.params], ["combo", "combo", "object"])
-        self.assertEqual(c.params[0].options, ["Left", "Middle", "Right"])
-        self.assertEqual(c.desc, "Triggered when an object is clicked.")
-        self.assertEqual(a.expressions[0].list_name, "Get mouse X")
-        self.assertEqual(describe(c, "Mouse", ["0", "1", "Buttons"], "x"), "On Left button Double-clicked on Buttons")
-        self.assertEqual(describe(a.conditions[9], "Mouse", ["4", "100"], "x"), "Mouse X > 100")
+        self.assertEqual(c.params[0].options, ["Red", "Green", "Blue"])
+        self.assertEqual(c.desc, "Fires when the lamp shines at an object.")
+        self.assertEqual(a.expressions[0].list_name, "Get brightness")
+        self.assertEqual(describe(c, "Lamp", ["0", "1", "Moth"], "x"), "On Red lamp Flickering at Moth")
+        self.assertEqual(describe(a.conditions[9], "Lamp", ["4", "100"], "x"), "Lamp brightness > 100")
 
     def test_catalog(self):
         with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "exporters" / "html5" / "plugins" / "mouse"
+            p = Path(d) / "exporters" / "html5" / "plugins" / "testlamp"
             p.mkdir(parents=True)
-            (p / "edittime.js").write_text(MOUSE)
+            (p / "edittime.js").write_text(LAMP)
             cat = Catalog.load(d)
-            self.assertIn("Mouse", cat.plugins)
+            self.assertIn("TestLamp", cat.plugins)
             self.assertTrue(cat)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Fonts(unittest.TestCase):
@@ -117,3 +114,7 @@ class SystemText(unittest.TestCase):
                          "Compare instance variable: hp ≥ 3")
         self.assertEqual(generic_text("Compare progress", [("Comparison", "4"), ("Value", "0")]), "Compare progress > 0")
         self.assertEqual(generic_text("Set animation", [("Animation", '"Idle"'), ("From", "1")]), 'Set animation: "Idle", 1')
+
+
+if __name__ == "__main__":
+    unittest.main()

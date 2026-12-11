@@ -1,78 +1,146 @@
 # Linstruct
 
-A native Linux editor for **Construct 2** projects (`.capx` single files and
-`.caproj` folder projects). Written from scratch in Python + Qt (PySide6);
-it reads and writes Construct 2's own project format, so the same project
-opens in Linstruct and in Construct 2.
+**A native Linux editor for Construct 2 projects.**
 
-It is **not** Construct 2 and contains none of its code. Plugin definitions
-(for readable event sheets and the "Add condition/action" lists) are read at
-run time from an existing Construct 2 install (`Settings ▸ Construct 2 folder`;
-found automatically in `~/Documents/Projects/Construct/game-archives/Construct 2`
-or a Bottles bottle).
+Construct 2 only runs on Windows (or under Wine, where parts of it break).
+Linstruct opens the same `.capx` and `.caproj` projects natively on Linux, lets
+you edit layouts, properties and event sheets, and saves them back in Construct
+2's own format, so a project can go back and forth between Linstruct and
+Construct 2 without conversion.
 
-## Running
+![Layout editor](docs/layout-editor.png)
 
-On NixOS / with Nix (flake; tests run during the build):
+> Linstruct is an independent, clean-room project. It is not made by, affiliated
+> with, or endorsed by Scirra Ltd. "Construct" is a trademark of Scirra Ltd. It
+> contains no Construct 2 code; it only reads and writes the project file
+> format. Optional plugin definitions are read from your own Construct 2
+> installation at run time and are never copied or redistributed.
 
-    git clone https://github.com/Gibekkk/linstruct && cd linstruct
-    nix run . -- "My game.capx"
+## Status
 
-or install it (adds a "Linstruct" menu entry) from a NixOS / home-manager
-flake by adding the input `linstruct.url = "github:Gibekkk/linstruct";` and
-`linstruct.packages.${system}.default` to your packages.
+Early (v0.1), but usable for editing: it has been tested round-tripping real
+Construct 2 projects byte for byte. **It cannot preview, run or export games
+yet**, so keep Construct 2 around for that. Always keep backups of your projects
+(Linstruct also keeps a `.bak` of every file it overwrites).
 
-Elsewhere (Python ≥ 3.11):
+## Features
 
-    pip install --target .deps PySide6-Essentials
-    ./linstruct.sh "My game.capx"
+**Safe, lossless saving**
+- Files you didn't change are written back byte for byte.
+- Changed files are written in Construct 2's exact XML style (BOM, CRLF,
+  4-space indent, attribute order, escaping), so diffs stay minimal and
+  Construct 2 opens them unchanged.
+- `.capx` saves are atomic (write, verify, then replace) and keep the previous
+  file as `<name>.capx.bak`.
 
-## What works (v0.1)
+**Layout editor**
+- Draws sprites with their initial animation frame, hotspot, angle, opacity and
+  mirroring; tiled backgrounds; text objects with their font, colour and
+  alignment.
+- Select, rubber-band select, drag to move, resize handles (Shift keeps the
+  aspect ratio), arrow-key nudge (Shift: 10 px), duplicate (Ctrl+D), delete.
+- Drag an object type from the project tree into the layout to add an instance.
+- Layers panel: show/hide in the editor, lock/unlock (right-click), choose the
+  layer new objects go to.
+- Remembers the editor state Construct 2 saved: hidden and locked layers,
+  active layer, grid size, snap to grid, show grid (toggle in View).
+- Ctrl+wheel zoom, zoom to fit.
 
-- Open/save `.capx` and `.caproj` projects. Saving is lossless:
-  - files you did not change are written back byte for byte;
-  - changed XML is written in Construct 2's exact style (BOM, CRLF,
-    4-space indent, sorted attributes, `<a></a>` vs `<a />`);
-  - `.capx` saves are atomic (temp file + rename) and the old file is kept as
-    `<name>.capx.bak`.
-- Project bar mirroring Construct 2's folders, with sprite thumbnails.
-- Layout editor: sprites drawn with their initial animation frame, hotspot,
-  angle, opacity, flip and tiled backgrounds; select, rubber-band select,
-  drag to move, resize handles (Shift keeps aspect), arrow-key nudge, delete,
-  duplicate (Ctrl+D), drag object types from the project bar to add instances,
-  layer show/hide, Ctrl+wheel zoom.
-- Properties bar: instance position/size/angle/opacity, plugin properties,
-  instance variables, behavior properties; layout size/margins/event sheet;
-  project settings.
-- Event sheets: includes, global/local variables, comments, groups, events and
-  sub-events (and/or blocks, inverted and disabled conditions). Edit events in a
-  dialog: add/edit/delete/reorder/invert conditions and actions, add events,
-  sub-events, comments, groups; enable/disable; move up/down.
-- Layout editor state from Construct 2's `.uistate.xml` (read-only): layers you
-  hid or locked in Construct 2 stay hidden/locked, the active layer, grid size,
-  snap-to-grid and show-grid (toggle in View). Right-click a layer to lock it.
-- Event sheets read like sentences even without a Construct 2 install for the
-  common System conditions/actions ("typoPenalty > 0", "Add 1 to score"), and
-  events are numbered through the whole sheet. Triggers ("On …") can't be
-  inverted, as in Construct 2.
-- Full undo/redo for every edit.
+**Properties**
+- Instances: position, size, angle, opacity, plugin properties, instance
+  variables, behavior properties.
+- Layouts: size, margins, event sheet. Project settings.
 
-## Not yet
+**Event sheets**
+- Shows includes, global/local variables and constants, comments, groups,
+  events and sub-events, "or" blocks, inverted and disabled conditions, with
+  events numbered through the whole sheet like Construct 2.
+- Common built-in System conditions and actions read as sentences
+  (`score > 10`, `Add 1 to score`, `Go to Menu`) even without Construct 2
+  installed.
+- Edit events in a dialog: add, edit, delete, reorder and invert conditions and
+  actions; add events, sub-events, comments and groups; enable/disable; move.
+  Triggers ("On …") cannot be inverted, as in Construct 2.
+- With your Construct 2 folder configured, the full list of every plugin's and
+  behavior's conditions and actions is available, with proper parameter
+  editors.
 
-- **Preview/run the game.** Construct 2 compiles events and expressions into a
-  `data.js` for its HTML5 runtime; Linstruct needs that compiler (planned,
-  using the runtime from your own Construct 2 install).
-- Image/animation editor, creating new object types, renaming objects (needs
-  updating every reference), effects, sounds/music import.
-- Export.
+**Everything is undoable** (Ctrl+Z / Ctrl+Shift+Z).
 
-Until preview exists, keep Construct 2 (under Wine) for running and exporting;
-Linstruct-saved projects open there unchanged.
+![Event sheet](docs/event-sheet.png)
 
-## Tests
+## Install and run
 
-    PYTHONPATH=.deps:. python3 -m unittest discover -s tests
+### Nix / NixOS
 
-Put real projects in `samples/` (git-ignored): every `samples/**/*.capx` is
-round-tripped (unchanged save must be byte-identical, and re-serializing every
-XML file must reproduce Construct 2's bytes exactly).
+```sh
+nix run github:Gibekkk/linstruct -- "My game.capx"
+```
+
+or add it to your flake:
+
+```nix
+inputs.linstruct = {
+  url = "github:Gibekkk/linstruct";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+# then, in your packages:
+inputs.linstruct.packages.${system}.default
+```
+
+The package installs a "Linstruct" menu entry. The test suite runs during the
+build.
+
+### Any Linux (Python 3.11+)
+
+```sh
+git clone https://github.com/Gibekkk/linstruct
+cd linstruct
+pip install --target .deps PySide6-Essentials   # or: pip install .
+./linstruct.sh "My game.capx"
+```
+
+### Using your Construct 2 plugins (optional)
+
+For readable plugin conditions/actions and the "Add condition/action" lists,
+point Linstruct at a Construct 2 installation folder (the one that contains
+`exporters/html5/plugins`): **Settings ▸ Construct 2 folder**. A Windows install
+copied over, or one inside a Wine/Bottles prefix, both work. Linstruct also
+looks in common places automatically. Without it, everything still works;
+plugin conditions/actions are just shown by name with their raw parameters.
+
+## Not yet supported
+
+- Preview, run and export (needs a compiler from events to Construct 2's HTML5
+  runtime data; planned).
+- Image and animation editor, collision polygons.
+- Creating or renaming object types, families and behaviors.
+- Effects, sounds and music import, plugin property editors for every plugin.
+- Construct 3 projects (`.c3p`) — different format.
+
+## Development
+
+```sh
+pip install --target .deps PySide6-Essentials
+PYTHONPATH=.deps:. python3 -m unittest discover -s tests
+```
+
+GUI tests run headless (`QT_QPA_PLATFORM=offscreen`). Put real projects in
+`samples/` (git-ignored) and every `samples/**/*.capx` is also tested: opened
+in the full editor, edited, saved, re-opened, fully undone, and compared byte
+for byte with the original.
+
+Project layout:
+
+```
+linstruct/model/   project files, XML style, Construct 2 object model, plugin catalog
+linstruct/ui/      Qt windows: layout editor, event sheets, properties, main window
+tests/             unit, GUI and round-trip tests; synthetic fixtures
+```
+
+Contributions and bug reports are welcome. If a project doesn't round-trip
+cleanly, an issue with the affected XML file (or a minimal project) helps most.
+
+## License
+
+[MIT](LICENSE)

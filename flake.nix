@@ -42,6 +42,13 @@
             runHook postCheck
           '';
           pythonImportsCheck = [ "linstruct.model.project" ];
+          meta = {
+            description = "Native Linux editor for Construct 2 projects (.capx / .caproj)";
+            homepage = "https://github.com/Gibekkk/linstruct";
+            license = pkgs.lib.licenses.mit;
+            mainProgram = "linstruct";
+            platforms = pkgs.lib.platforms.linux;
+          };
         };
         default = linstruct;
       });

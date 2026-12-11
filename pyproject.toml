@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,14 @@ name = "linstruct"
 version = "0.1.0"
 description = "Native Linux editor for Construct 2 projects (.capx / .caproj)"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
+keywords = ["construct2", "capx", "game-editor", "linux", "qt"]
 dependencies = ["PySide6-Essentials>=6.5"]
+
+[project.urls]
+Homepage = "https://github.com/Gibekkk/linstruct"
 
 [project.scripts]
 linstruct = "linstruct.ui.main_window:run"
