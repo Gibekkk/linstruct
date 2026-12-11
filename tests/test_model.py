@@ -13,6 +13,13 @@ from linstruct.model.c2 import C2Project  # noqa: E402
 from linstruct.model.project import Project  # noqa: E402
 
 FIXTURE = ROOT / "tests" / "fixtures" / "sample.capx"
+
+
+def setUpModule():
+    if not FIXTURE.exists():
+        sys.path.insert(0, str(ROOT / "tests"))
+        import make_fixture
+        make_fixture.build(FIXTURE)
 SAMPLES = sorted((ROOT / "samples").glob("**/*.capx")) if (ROOT / "samples").is_dir() else []
 
 

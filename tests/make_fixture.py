@@ -275,6 +275,7 @@ SHEET_FUNCS = """
 
 
 def build(out: Path) -> None:
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     files: list[tuple[str, bytes]] = [
         ("Animations\\StartButton\\Clicked\\000.png", png(256, 96, (200, 60, 60, 255))),
         ("Animations\\StartButton\\Hover\\000.png", png(256, 96, (240, 180, 60, 255))),
@@ -471,6 +472,7 @@ RICH_SHEET = """
 
 
 def build_rich(out: Path) -> None:
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     files = [
         ("Animations\\Player\\Run\\000.png", png(48, 64, (40, 160, 70, 255))),
         ("Animations\\Player\\Run\\001.png", png(48, 64, (30, 120, 50, 255))),
