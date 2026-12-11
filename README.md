@@ -63,8 +63,10 @@ overwrites).
   layer new objects go to.
 - Remembers the editor state Construct 2 saved: hidden and locked layers,
   active layer, grid size, snap to grid, show grid (toggle in View).
-- Ctrl+wheel zooms at the cursor, Shift+wheel scrolls sideways, middle-drag or
-  Space+drag pans; zoom to fit, 100 %.
+- Ctrl+wheel zooms at the cursor, Shift+wheel scrolls sideways; right-drag or
+  hold Space and left-drag to move around the layout (it moves the way the
+  mouse moves; a right click without dragging opens the menu); zoom to fit,
+  100 %.
 - Copy, cut and paste instances (pasted at the mouse, on the current layer).
 
 **Editing the project** (all from the Projects bar's right-click menus, the

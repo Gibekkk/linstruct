@@ -307,5 +307,62 @@ class GuiEdit(unittest.TestCase):
         self.assertTrue(any(r.label == "Container" and r.value == "Score" for r in self.w.props.rows))
 
 
+    def test_layout_panning(self):
+        from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+        from PySide6.QtGui import QKeyEvent, QMouseEvent
+        from PySide6.QtWidgets import QApplication
+        self.w.open_layout(self.c2.layout("Level 1"))
+        self.pump()
+        v = self.w.current_layout_view()
+        v.resize(400, 300)
+        v.set_zoom(2.0)
+        self.pump()
+        vp = v.viewport()
+        hb, vb = v.horizontalScrollBar(), v.verticalScrollBar()
+        hb.setValue((hb.minimum() + hb.maximum()) // 2)
+        vb.setValue((vb.minimum() + vb.maximum()) // 2)
+
+        def mouse(kind, pos, button, buttons):
+            ev = QMouseEvent(kind, QPointF(pos), QPointF(vp.mapToGlobal(pos)), button, buttons, Qt.NoModifier)
+            QApplication.sendEvent(vp, ev)
+
+        menus = []
+        v.menu_hook = lambda view, scene_pos, gpos: menus.append(scene_pos)
+        # right-drag pans, in the direction the mouse moves
+        h0, v0 = hb.value(), vb.value()
+        mouse(QEvent.MouseButtonPress, QPoint(100, 100), Qt.RightButton, Qt.RightButton)
+        mouse(QEvent.MouseMove, QPoint(130, 120), Qt.NoButton, Qt.RightButton)
+        mouse(QEvent.MouseMove, QPoint(160, 140), Qt.NoButton, Qt.RightButton)
+        mouse(QEvent.MouseButtonRelease, QPoint(160, 140), Qt.RightButton, Qt.NoButton)
+        self.assertGreater(hb.value(), h0)
+        self.assertGreater(vb.value(), v0)
+        self.assertEqual(menus, [])                      # a drag doesn't open the menu
+        # a right click that doesn't move opens the menu
+        mouse(QEvent.MouseButtonPress, QPoint(50, 50), Qt.RightButton, Qt.RightButton)
+        mouse(QEvent.MouseButtonRelease, QPoint(50, 50), Qt.RightButton, Qt.NoButton)
+        self.assertEqual(len(menus), 1)
+        # Space + left-drag pans even when another panel has the keyboard focus
+        self.w.props.setFocus()
+        vp.setAttribute(Qt.WA_UnderMouse, True)
+        QApplication.sendEvent(self.w.props, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier, " "))
+        self.assertTrue(v._space)
+        h1 = hb.value()
+        sel = list(v.scene_.selectedItems())
+        mouse(QEvent.MouseButtonPress, QPoint(200, 150), Qt.LeftButton, Qt.LeftButton)
+        mouse(QEvent.MouseMove, QPoint(150, 150), Qt.NoButton, Qt.LeftButton)
+        mouse(QEvent.MouseButtonRelease, QPoint(150, 150), Qt.LeftButton, Qt.NoButton)
+        self.assertLess(hb.value(), h1)
+        self.assertEqual(list(v.scene_.selectedItems()), sel)     # it didn't select or drag anything
+        QApplication.sendEvent(self.w.props, QKeyEvent(QEvent.KeyRelease, Qt.Key_Space, Qt.NoModifier, " "))
+        self.assertFalse(v._space)
+        # middle-drag no longer pans
+        h2 = hb.value()
+        mouse(QEvent.MouseButtonPress, QPoint(100, 100), Qt.MiddleButton, Qt.MiddleButton)
+        mouse(QEvent.MouseMove, QPoint(160, 100), Qt.NoButton, Qt.MiddleButton)
+        mouse(QEvent.MouseButtonRelease, QPoint(160, 100), Qt.MiddleButton, Qt.NoButton)
+        self.assertEqual(hb.value(), h2)
+        vp.setAttribute(Qt.WA_UnderMouse, False)
+
+
 if __name__ == "__main__":
     unittest.main()

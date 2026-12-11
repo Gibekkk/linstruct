@@ -7,11 +7,11 @@ import xml.etree.ElementTree as ET
 
 import shiboken6
 
-from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QImage, QPainter, QPen, QPixmap,
                            QTransform)
-from PySide6.QtWidgets import (QApplication, QGraphicsItem, QGraphicsScene, QGraphicsView,
-                               QMessageBox)
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QGraphicsItem, QGraphicsScene,
+                               QGraphicsView, QLineEdit, QMessageBox, QPlainTextEdit, QTextEdit)
 
 from ..model.c2 import Instance, Layout, ObjectType, fmt_num
 from ..model.xmlio import child_text, set_child_text
@@ -272,6 +272,12 @@ class LayoutScene(QGraphicsScene):
             y += gh
 
 
+def _typing() -> bool:
+    w = QApplication.focusWidget()
+    return isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)) or \
+        (isinstance(w, QComboBox) and w.isEditable())
+
+
 class LayoutView(QGraphicsView):
     selection_changed = Signal(object)
     mouse_moved = Signal(float, float)     # layout coordinates under the cursor
@@ -296,6 +302,9 @@ class LayoutView(QGraphicsView):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.setAcceptDrops(True)
+        self._pan_from = self._right_from = None
+        self._right_panned = self._space = False
+        QApplication.instance().installEventFilter(self)
         self.scene_.selectionChanged.connect(self._on_sel)
         ctx.changed.connect(self._on_changed)
         self.rebuild()
@@ -546,13 +555,49 @@ class LayoutView(QGraphicsView):
         vb.setValue(vb.value() - round(dy))
         e.accept()
 
+    # ---- panning: right-drag, or Space + left-drag ------------------------------------------------------
+    # The view moves the way the mouse moves (drag right to see what's further right).  A right
+    # click that doesn't move opens the context menu as usual.
+
     def _start_pan(self, pos) -> None:
         self._pan_from = pos
         self.viewport().setCursor(Qt.ClosedHandCursor)
 
+    def _end_pan(self) -> None:
+        self._pan_from = None
+        self.viewport().setCursor(Qt.OpenHandCursor if self._space else Qt.ArrowCursor)
+
+    def eventFilter(self, obj, e) -> bool:
+        """Space works whenever the mouse is over the layout, even if another panel has the
+        keyboard focus (but not while typing in a text field)."""
+        t = e.type()
+        if t == QEvent.KeyPress and e.key() == Qt.Key_Space and not e.modifiers():
+            if self.isVisible() and self.viewport().underMouse() and not _typing():
+                if not e.isAutoRepeat() and not self._space:
+                    self._space = True
+                    if self._pan_from is None:
+                        self.viewport().setCursor(Qt.OpenHandCursor)
+                return True
+        elif t == QEvent.KeyRelease and e.key() == Qt.Key_Space and self._space:
+            if not e.isAutoRepeat():
+                self._space = False
+                if self._pan_from is None:
+                    self.viewport().setCursor(Qt.ArrowCursor)
+            return True
+        elif t == QEvent.ApplicationDeactivate and self._space:
+            self._space = False
+            if self._pan_from is None:
+                self.viewport().setCursor(Qt.ArrowCursor)
+        return False
+
     def mousePressEvent(self, e) -> None:
-        if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and getattr(self, "_space", False)):
-            self._start_pan(e.position().toPoint())
+        p = e.position().toPoint()
+        if e.button() == Qt.RightButton:
+            self._right_from, self._right_panned = p, False
+            e.accept()
+            return
+        if e.button() == Qt.LeftButton and self._space:
+            self._start_pan(p)
             e.accept()
             return
         super().mousePressEvent(e)
@@ -561,38 +606,38 @@ class LayoutView(QGraphicsView):
         p = e.position().toPoint()
         sp = self.mapToScene(p)
         self.mouse_moved.emit(sp.x(), sp.y())
-        if getattr(self, "_pan_from", None) is not None:
+        if self._right_from is not None and not self._right_panned and e.buttons() & Qt.RightButton \
+                and (p - self._right_from).manhattanLength() >= QApplication.startDragDistance():
+            self._right_panned = True
+            self._start_pan(self._right_from)
+        if self._pan_from is not None:
             d = p - self._pan_from
             self._pan_from = p
             hb, vb = self.horizontalScrollBar(), self.verticalScrollBar()
-            hb.setValue(hb.value() - d.x())
-            vb.setValue(vb.value() - d.y())
+            hb.setValue(hb.value() + d.x())
+            vb.setValue(vb.value() + d.y())
             e.accept()
             return
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e) -> None:
-        if getattr(self, "_pan_from", None) is not None and e.button() in (Qt.MiddleButton, Qt.LeftButton):
-            self._pan_from = None
-            self.viewport().setCursor(Qt.OpenHandCursor if getattr(self, "_space", False) else Qt.ArrowCursor)
+        if e.button() == Qt.RightButton and self._right_from is not None:
+            panned = self._right_panned
+            self._right_from, self._right_panned = None, False
+            if panned:
+                self._end_pan()
+            else:
+                p = e.position().toPoint()
+                self._open_menu(p, self.viewport().mapToGlobal(p))
+            e.accept()
+            return
+        if e.button() == Qt.LeftButton and self._pan_from is not None:
+            self._end_pan()
             e.accept()
             return
         super().mouseReleaseEvent(e)
 
-    def keyReleaseEvent(self, e) -> None:
-        if e.key() == Qt.Key_Space and not e.isAutoRepeat():
-            self._space = False
-            if getattr(self, "_pan_from", None) is None:
-                self.viewport().setCursor(Qt.ArrowCursor)
-            return
-        super().keyReleaseEvent(e)
-
     def keyPressEvent(self, e) -> None:
-        if e.key() == Qt.Key_Space:
-            if not e.isAutoRepeat():
-                self._space = True
-                self.viewport().setCursor(Qt.OpenHandCursor)
-            return
         if e.key() == Qt.Key_Delete:
             self.delete_selected()
             return
@@ -624,17 +669,23 @@ class LayoutView(QGraphicsView):
         e.acceptProposedAction()
 
     def contextMenuEvent(self, e) -> None:
+        if e.reason() == e.Reason.Mouse:      # handled on right-button release (right-drag pans)
+            e.accept()
+            return
+        self._open_menu(e.pos(), e.globalPos())     # the Menu key / Shift+F10
+        e.accept()
+
+    def _open_menu(self, pos, global_pos) -> None:
         hook = getattr(self, "menu_hook", None)
         if hook is None:
-            return super().contextMenuEvent(e)
-        it = self.itemAt(e.pos())
+            return
+        it = self.itemAt(pos)
         while it is not None and not isinstance(it, InstanceItem):
             it = it.parentItem()
         if isinstance(it, InstanceItem) and not it.isSelected() and it.flags() & QGraphicsItem.ItemIsSelectable:
             self.scene_.clearSelection()
             it.setSelected(True)
-        hook(self, self.mapToScene(e.pos()), e.globalPos())
-        e.accept()
+        hook(self, self.mapToScene(pos), global_pos)
 
     def add_instance(self, type_name: str, x: float, y: float) -> None:
         """Drop an object type from the Objects / Projects bar: a new instance with the latest
