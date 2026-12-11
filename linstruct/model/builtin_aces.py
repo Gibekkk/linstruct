@@ -2,10 +2,11 @@
 object gets (position, size, angle, appearance, instance variables, ...).
 
 These live inside Construct2.exe rather than in any edittime.js. The ids, names
-and parameter names below were collected from project files Construct 2 wrote
-(its bundled examples and real projects); only ids seen in such files are listed,
-so Linstruct never writes an id Construct 2 would read as something else. The
-categories and the display sentences are Linstruct's own.
+and parameter names below match what Construct 2 writes in project files (checked
+against its bundled examples, real projects and the ACE list of the install's
+language file), and the script names are the runtime's (system.js / commonace.js).
+Descriptions are read from the user's install at run time (see c2lang.py); the
+categories and display sentences here are Linstruct's own.
 
 Parameter kinds: number, any (expression), string (text expression), cmp,
 combo (options), object, layer, layout, variable (global/local), instvar,
@@ -37,6 +38,7 @@ class BAce:
     fake_trigger: bool = False
     looping: bool = False
     not_invertible: bool = False
+    static: bool = False      # cf_static: the runtime calls it once, not per instance
     needs: str = ""           # common ACEs: plugin capability (position/size/angle/appearance/zorder/instvar)
     script: str = ""          # runtime function name (cnds/acts), for the compiler
 
@@ -68,7 +70,7 @@ BUILTIN: list[BAce] = [
     _c(S, -3, "On end of layout", "Start & end", "On end of layout", trigger=True, script="OnLayoutEnd"),
     _c(S, -25, "On loader layout complete", "Start & end", "On loader layout complete", trigger=True, script="OnLoadFinished"),
     _c(S, -6, "Every X seconds", "Time", "Every {0} seconds", P("Interval (seconds)", "number", default="1"),
-       fake_trigger=True, script="EveryTick"),
+       fake_trigger=True, script="Every"),
     _c(S, -7, "Compare time", "Time", "Time {0} {1} seconds", CMP, P("Time (seconds)", "number", default="0"), script="CompareTime"),
     _c(S, -14, "Compare variable", "Global & local variables", "{0} {1} {2}", P("Variable", "variable"), CMP, P("Value", default="0"),
        script="CompareVar"),
@@ -91,6 +93,9 @@ BUILTIN: list[BAce] = [
     _c(S, -9, "Layer is visible", "Layers", "Layer {0} is visible", P("Layer", "layer", default="0"), script="LayerVisible"),
     _c(S, -17, "Compare opacity", "Layers", "Layer {0} opacity {1} {2}", P("Layer", "layer", default="0"), CMP,
        P("Opacity", "number", default="100"), script="LayerCmpOpacity"),
+    _c(S, -15, "Is group active", "General", "Event group {0} is active", P("Group name", "group", default='""'),
+       script="IsGroupActive"),
+    _c(S, -18, "Is in preview", "General", "Running in preview", script="IsPreview"),
     _c(S, -26, "On canvas snapshot", "Canvas snapshot", "On canvas snapshot", trigger=True, script="OnCanvasSnapshot"),
     _c(S, -28, "On save complete", "Save & load", "On save complete", trigger=True, script="OnSaveComplete"),
     _c(S, -29, "On load complete", "Save & load", "On load complete", trigger=True, script="OnLoadComplete"),
@@ -112,6 +117,8 @@ BUILTIN: list[BAce] = [
     _a(S, -12, "Set group active", "General", "{1} group {0}", P("Group name", "group", default='""'),
        P("State", "combo", ("Deactivate", "Activate", "Toggle"), "1"), script="SetGroupActive"),
     _a(S, -16, "Wait", "Time", "Wait {0} seconds", P("Seconds", "number", default="1"), script="Wait"),
+    _a(S, -13, "Set time scale", "Time scale", "Change time scale to {0}", P("Time scale", "number", default="1"),
+       script="SetTimescale"),
     _a(S, -14, "Set object time scale", "Time scale", "Set {0} time scale to {1}", P("Object", "object"),
        P("Time scale", "number", default="1"), script="SetObjectTimescale"),
     _a(S, -15, "Restore object time scale", "Time scale", "Restore {0} time scale", P("Object", "object"),
@@ -133,8 +140,14 @@ BUILTIN: list[BAce] = [
        P("Opacity", "number", default="100"), script="SetLayerOpacity"),
     _a(S, -17, "Set layer scale", "Layers", "Set layer {0} scale to {1}", P("Layer", "layer", default="0"),
        P("Scale", "number", default="1"), script="SetLayerScale"),
+    _a(S, -19, "Set scale rate", "Layers", "Layer {0}: scale rate {1}", P("Layer", "layer", default="0"),
+       P("Scale rate", "number", default="1"), script="SetLayerScaleRate"),
+    _a(S, -23, "Set layer angle", "Layers", "Layer {0}: rotate to {1}°", P("Layer", "layer", default="0"),
+       P("Angle", "number", default="0"), script="SetLayerAngle"),
     _a(S, -7, "Scroll to position", "Scrolling", "Scroll to ({0}, {1})", P("X", "number", default="0"), P("Y", "number", default="0"),
-       script="ScrollXY"),
+       script="Scroll"),
+    _a(S, -5, "Scroll to X", "Scrolling", "Scroll horizontally to {0}", P("X", "number", default="0"), script="ScrollX"),
+    _a(S, -6, "Scroll to Y", "Scrolling", "Scroll vertically to {0}", P("Y", "number", default="0"), script="ScrollY"),
     _a(S, -8, "Scroll to object", "Scrolling", "Scroll to {0}", P("Object", "object"), script="ScrollToObject"),
     _a(S, -36, "Save", "Save & load", "Save game to slot {0}", P("Slot", "string", default='""'), script="SaveState"),
     _a(S, -37, "Load", "Save & load", "Load game from slot {0}", P("Slot", "string", default='""'), script="LoadState"),
@@ -150,18 +163,32 @@ BUILTIN: list[BAce] = [
     _c(C, -4, "Is outside layout", "Size & Position", "{my} is outside layout", needs="position", script="IsOutsideLayout"),
     _c(C, -15, "Pick nearest/furthest", "Size & Position", "Pick {0} {my} to ({1}, {2})",
        P("Which", "combo", ("nearest", "furthest"), "0"), P("X", "number", default="0"), P("Y", "number", default="0"),
-       needs="position", script="PickDistance"),
+       needs="position", static=True, script="PickDistance"),
+    _c(C, -5, "Compare width", "Size & Position", "{my} width {0} {1}", CMP, P("Width", "number", default="0"),
+       needs="size", script="CompareWidth"),
+    _c(C, -6, "Compare height", "Size & Position", "{my} height {0} {1}", CMP, P("Height", "number", default="0"),
+       needs="size", script="CompareHeight"),
+    _c(C, -11, "Is within angle", "Angle", "{my} angle is within {0}° of {1}°", P("Within", "number", default="45"),
+       P("Angle", "number", default="0"), needs="angle", script="AngleWithin"),
+    _c(C, -12, "Is clockwise from", "Angle", "{my} angle is clockwise of {0}°", P("Angle", "number", default="0"),
+       needs="angle", script="IsClockwiseFrom"),
+    _c(C, -13, "Is between angles", "Angle", "{my} angle is between {0}° and {1}°", P("First angle", "number", default="0"),
+       P("Second angle", "number", default="90"), needs="angle", script="IsBetweenAngles"),
+    _c(C, -16, "Is on layer", "Z Order", "{my} on layer {0}", P("Layer", "layer", default="0"), needs="zorder",
+       script="IsOnLayer"),
+    _c(C, -17, "Pick top/bottom", "Z Order", "Pick the {0} {my}", P("Which", "combo", ("top", "bottom"), "0"),
+       needs="zorder", static=True, script="PickTopBottom"),
     _c(C, -7, "Compare instance variable", "Instance variables", "{my} {0} {1} {2}", P("Instance variable", "instvar"), CMP,
        P("Value", default="0"), needs="instvar", script="CompareInstanceVar"),
     _c(C, -8, "Is boolean instance variable set", "Instance variables", "{my} {0} is set", P("Instance variable", "instvar"),
        needs="instvar", script="IsBoolInstanceVarSet"),
     _c(C, -20, "Pick highest/lowest", "Instance variables", "Pick {my} with {0} {1}", P("Which", "number", default="0"),
-       P("Instance variable", "instvar"), needs="instvar", script="PickInstVarHiLow"),
+       P("Instance variable", "instvar"), needs="instvar", static=True, script="PickInstVarHiLow"),
     _c(C, -9, "Is visible", "Appearance", "{my} is visible", needs="appearance", script="IsVisible"),
     _c(C, -10, "Compare opacity", "Appearance", "{my} opacity {0} {1}", CMP, P("Opacity", "number", default="100"),
        needs="appearance", script="CompareOpacity"),
     _c(C, -14, "Pick by unique ID", "Misc", "{my} pick instance with UID {0}", P("Unique ID", "number", default="0"),
-       script="PickByUID"),
+       static=True, script="PickByUID"),
     _c(C, -18, "On created", "Misc", "On {my} created", trigger=True, script="OnCreated"),
     _c(C, -19, "On destroyed", "Misc", "On {my} destroyed", trigger=True, script="OnDestroyed"),
 
@@ -202,10 +229,13 @@ BUILTIN: list[BAce] = [
        P("Value", default="1"), needs="instvar", script="SubInstanceVar"),
     _a(C, -13, "Set boolean", "Instance variables", "Set {my} {0} to {1}", P("Instance variable", "instvar"),
        P("Value", "combo", ("false", "true"), "1"), needs="instvar", script="SetBoolInstanceVar"),
+    _a(C, -14, "Toggle boolean", "Instance variables", "{my}: flip {0}", P("Instance variable", "instvar"),
+       needs="instvar", script="ToggleBoolInstanceVar"),
     _a(C, -15, "Set visible", "Appearance", "Set {my} {0}", VIS, needs="appearance", script="SetVisible"),
     _a(C, -16, "Set opacity", "Appearance", "Set {my} opacity to {0}", P("Opacity", "number", default="100"), needs="appearance",
        script="SetOpacity"),
     _a(C, -24, "Move to top", "Z Order", "Move {my} to top of layer", needs="zorder", script="MoveToTop"),
+    _a(C, -25, "Move to bottom", "Z Order", "Send {my} to the back of its layer", needs="zorder", script="MoveToBottom"),
     _a(C, -26, "Move to layer", "Z Order", "Move {my} to layer {0}", P("Layer", "layer", default="0"), needs="zorder",
        script="MoveToLayer"),
     _a(C, -9, "Destroy", "Misc", "Destroy {my}", script="Destroy"),

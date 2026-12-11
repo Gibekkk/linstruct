@@ -41,6 +41,28 @@ def _from_builtin(b: B.BAce) -> Ace:
 
 
 _BUILTIN_ACES = {(b.owner, b.kind, b.id): _from_builtin(b) for b in B.BUILTIN}
+_lang_applied: set[str] = set()
+
+
+def apply_language(cat: Catalog | None) -> None:
+    """Descriptions, C2's display sentences and option names from the install's language file."""
+    root = str(cat.root) if cat and cat.root else ""
+    if not root or root in _lang_applied:
+        return
+    _lang_applied.add(root)
+    from ..model import c2lang
+    texts = c2lang.load(root)
+    for key, a in _BUILTIN_ACES.items():
+        t = texts.get(key)
+        if not t:
+            continue
+        a.desc = t["desc"]
+        if t["display"]:
+            a.display = t["display"] if key[0] == "System" else "{my} " + t["display"]
+        for p, (_n, pdesc, opts) in zip(a.params, t["params"]):
+            p.desc = pdesc
+            if p.kind == "combo" and opts and len(opts) == len(p.options or opts):
+                p.options = opts
 
 
 def is_trigger(a: Ace | None) -> bool:
@@ -60,6 +82,7 @@ class AceIndex:
 
     def __init__(self, ctx: Context, catalog: Catalog):
         self.ctx, self.cat = ctx, catalog
+        apply_language(catalog)
         self.used: dict[tuple[str, str, str, str], ET.Element] = {}   # (kind, plugin/System, behavior id, id) -> example
         self._fam_cache: dict[str, list] = {}
         self._harvest()
@@ -538,7 +561,7 @@ class ParamPage(QWidget):
         while i < len(pels):
             pd = defs[i] if i < len(defs) else None
             if pd is not None and pd.kind == "variadic":
-                w = VariadicEdit([p.text or "" for p in pels[i:]])
+                w = VariadicEdit([v for p in pels[i:] for v in (p.text or "").split("{###}") if v != ""])
                 self._row(pd.name.replace("{n}", "").strip() or "Parameters", w, pd)
                 break
             self._row(pels[i].get("name", f"Parameter {i}"), self._editor(pd, pels[i].text or "", obj), pd)
@@ -658,12 +681,14 @@ class ParamPage(QWidget):
         i = 0
         for pd, w in self.editors:
             if isinstance(w, VariadicEdit):
-                for extra in pels[i:]:
+                # Construct 2 keeps all of them in one <param>, separated by {###}
+                for extra in pels[i + 1:]:
                     self.el.remove(extra)
-                vals = w.values() or [""]
-                for k, v in enumerate(vals):
-                    pe = ET.SubElement(self.el, "param", {"id": str(i + k), "name": pd.name if pd else "Parameter {n}"})
-                    pe.text = v
+                if i < len(pels):
+                    pels[i].text = "{###}".join(w.values())
+                else:
+                    pe = ET.SubElement(self.el, "param", {"id": str(i), "name": pd.name if pd else "Parameter {n}"})
+                    pe.text = "{###}".join(w.values())
                 break
             if i >= len(pels):
                 break
@@ -712,20 +737,20 @@ class AceWizard(QDialog):
         # page 0: objects
         p0 = QWidget()
         l0 = QVBoxLayout(p0)
-        self.obj_label = QLabel(f"Double-click an object to create a {kind} for it:")
+        self.obj_label = QLabel(f"Double-click an object to create {_a(kind)} for it:")
         l0.addWidget(self.obj_label)
         self.obj_search = QLineEdit()
         self.obj_search.setPlaceholderText("Search objects…")
         self.obj_search.setClearButtonEnabled(True)
         self.obj_search.textChanged.connect(self._filter_objects)
         self.objs = QListWidget()
-        self.objs.setViewMode(QListView.IconMode)
-        self.objs.setIconSize(QSize(32, 32))
-        self.objs.setGridSize(QSize(104, 68))
+        self.objs.setViewMode(QListView.ListMode)
+        self.objs.setFlow(QListView.TopToBottom)     # columns of icon + full name, like C2
+        self.objs.setWrapping(True)
         self.objs.setResizeMode(QListView.Adjust)
+        self.objs.setIconSize(QSize(28, 28))
+        self.objs.setSpacing(3)
         self.objs.setMovement(QListView.Static)
-        self.objs.setWordWrap(True)
-        self.objs.setUniformItemSizes(True)
         self.objs.itemDoubleClicked.connect(lambda _it: self._next())
         l0.addWidget(self.objs, 1)
         l0.addWidget(self.obj_search)
@@ -733,7 +758,7 @@ class AceWizard(QDialog):
         for n in idx.objects():
             if not idx.choices(n, kind):
                 continue
-            it = QListWidgetItem(type_icon(idx.c2, n, 32), n)
+            it = QListWidgetItem(type_icon(idx.c2, n, 28), n)
             it.setData(ROLE, n)
             if idx.is_family(n):
                 it.setToolTip(f"Family: {n} ({', '.join(idx.c2.family(n).members)})")
@@ -861,7 +886,7 @@ class AceWizard(QDialog):
 
     def _show_aces(self, obj: str) -> None:
         self.obj = obj
-        self.ace_label.setText(f"Double-click a {self.kind} for {obj}:" if obj != "System" else
+        self.ace_label.setText(f"Double-click {_a(self.kind)} for {obj}:" if obj != "System" else
                                f"Double-click a System {self.kind}:")
         self.aces.clear()
         cats: dict[str, QTreeWidgetItem] = {}
@@ -941,6 +966,10 @@ class AceWizard(QDialog):
         if e.key() in (Qt.Key_Down, Qt.Key_Up) and self.stack.currentIndex() == 1 and self.ace_search.hasFocus():
             self.aces.setFocus()
         super().keyPressEvent(e)
+
+
+def _a(word: str) -> str:
+    return ("an " if word[:1] in "aeiou" else "a ") + word
 
 
 def _copy(el: ET.Element) -> ET.Element:
@@ -1031,9 +1060,9 @@ class VariableDialog(QDialog):
         form = QFormLayout(self)
         self.name = QLineEdit(el.get("name", "") if el is not None else "")
         self.type = QComboBox()
-        self.type.addItems(["Number", "Text", "Boolean"])
+        self.type.addItems(["Number", "Text"])
         t = (el.get("type", "number") if el is not None else "number")
-        self.type.setCurrentIndex({"number": 0, "text": 1, "boolean": 2}.get(t, 0))
+        self.type.setCurrentIndex({"number": 0, "text": 1}.get(t, 0))
         self.value = QLineEdit(el.text or "" if el is not None else "0")
         self.desc = QLineEdit(el.get("comment", "") if el is not None else "")
         self.static = QCheckBox("Static (keeps its value between events)")

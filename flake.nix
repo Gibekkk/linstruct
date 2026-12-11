@@ -12,7 +12,7 @@
       packages = forAll (pkgs: rec {
         linstruct = pkgs.python3Packages.buildPythonApplication {
           pname = "linstruct";
-          version = "0.1.0";
+          version = "0.2.0";
           src = ./.;
           pyproject = true;
           build-system = [ pkgs.python3Packages.setuptools ];
@@ -22,7 +22,10 @@
           # pyproject names the PyPI wheel; nixpkgs ships the full pyside6
           pythonRemoveDeps = [ "PySide6-Essentials" ];
           dontWrapQtApps = true;
-          preFixup = ''makeWrapperArgs+=("''${qtWrapperArgs[@]}")'';
+          # Java runs the Closure Compiler from the Construct 2 install (export: minify / obfuscate)
+          preFixup = ''
+            makeWrapperArgs+=("''${qtWrapperArgs[@]}" --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.jre_headless ]})
+          '';
           # menu entry, icon and .capx/.caproj file types (see data/)
           postInstall = ''
             install -Dm644 data/linstruct.desktop $out/share/applications/linstruct.desktop

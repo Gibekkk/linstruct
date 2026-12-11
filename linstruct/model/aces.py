@@ -240,7 +240,9 @@ def _strip_tags(s: str) -> str:
 
 def param_display(p: Param | None, raw: str) -> str:
     if p is None:
-        return raw
+        return raw.replace("{###}", ", ")
+    if p.kind == "variadic":
+        return raw.replace("{###}", ", ")
     if p.kind in ("combo", "key") and p.options:
         try:
             return p.options[int(raw)]
@@ -265,5 +267,5 @@ def describe(ace: Ace | None, my: str, params: list[str], fallback_name: str) ->
     for i, raw in enumerate(params):
         p = ace.params[i] if i < len(ace.params) else None
         out = out.replace("{" + str(i) + "}", param_display(p, raw))
-    out = re.sub(r"\{\.\.\.\}", ", ".join(params[len(ace.params):]), out)
+    out = re.sub(r"\{\.\.\.\}", ", ".join(params[len(ace.params):]).replace("{###}", ", "), out)
     return _strip_tags(out)

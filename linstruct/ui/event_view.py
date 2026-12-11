@@ -299,7 +299,7 @@ class EventSheetView(QAbstractScrollArea):
                     out.append(self._param_html(pd, params[i].text or ""))
                 continue
             if part == "{...}":
-                rest = [p.text or "" for p in params[len(ace.params) - 1 if ace.params else 0:]]
+                rest = [v for p in params[len(ace.params) - 1 if ace.params else 0:] for v in (p.text or "").split("{###}")]
                 out.append(", ".join(self._param_html(None, v) for v in rest if v != "") or "")
                 continue
             if part.startswith("\x02"):

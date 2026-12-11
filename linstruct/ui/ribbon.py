@@ -28,6 +28,9 @@ _FALLBACK = {
     "zoom-original": QStyle.SP_BrowserReload,
     "zoom-fit-best": QStyle.SP_TitleBarMaxButton,
     "folder": QStyle.SP_DirIcon,
+    "folder-documents": QStyle.SP_DirHomeIcon,
+    "view-preview": QStyle.SP_DesktopIcon,
+    "text-x-script": QStyle.SP_FileIcon,
     "help-about": QStyle.SP_MessageBoxInformation,
     "configure": QStyle.SP_ComputerIcon,
 }

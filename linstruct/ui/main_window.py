@@ -9,7 +9,7 @@ import shiboken6
 
 from PySide6.QtCore import QMimeData, QRectF, QSettings, QSize, Qt
 from PySide6.QtGui import QAction, QIcon, QImage, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFileDialog, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QDockWidget, QFileDialog, QLabel,
                                QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu,
                                QMessageBox, QTabWidget, QTreeWidget, QTreeWidgetItem, QWidget)
 
@@ -54,6 +54,7 @@ class ProjectTree(QTreeWidget):
         if c2 is None:
             return
         top = QTreeWidgetItem([c2.name])
+        top.setIcon(0, icon("folder-documents", self))
         top.setData(0, ROLE, "project")
         self.addTopLevelItem(top)
         for folder in c2.tree():
@@ -62,6 +63,7 @@ class ProjectTree(QTreeWidget):
 
     def _add_folder(self, parent: QTreeWidgetItem, f: TreeFolder) -> None:
         it = QTreeWidgetItem([f.name])
+        it.setIcon(0, icon("folder", self))
         parent.addChild(it)
         for c in f.children:
             if isinstance(c, TreeFolder):
@@ -70,15 +72,13 @@ class ProjectTree(QTreeWidget):
             if isinstance(c, ObjectType):
                 ci = QTreeWidgetItem([c.name])
                 ci.setToolTip(0, c.plugin)
-                img = c.preview_image()
-                if img:
-                    q = QImage.fromData(img)
-                    if not q.isNull():
-                        ci.setIcon(0, QIcon(QPixmap.fromImage(q.scaled(32, 32, Qt.KeepAspectRatio, Qt.SmoothTransformation))))
+                ci.setIcon(0, icons.type_icon(self.win.ctx.c2, c.name, 20))
             elif isinstance(c, (Layout, EventSheet)):
                 ci = QTreeWidgetItem([Path(c.rel).stem])
+                ci.setIcon(0, icon("view-preview" if isinstance(c, Layout) else "text-x-script", self))
             elif isinstance(c, Family):
                 ci = QTreeWidgetItem([f"{c.name}  ({', '.join(c.members)})"])
+                ci.setIcon(0, icons.type_icon(self.win.ctx.c2, c.name, 20))
             else:
                 ci = QTreeWidgetItem([str(c)])
             ci.setData(0, ROLE, c)
@@ -107,15 +107,6 @@ class ProjectTree(QTreeWidget):
             self.win.props.show_target(obj)
 
 
-def type_icon(ot: ObjectType, size: int = 32) -> QIcon:
-    img = ot.preview_image()
-    if img:
-        q = QImage.fromData(img)
-        if not q.isNull():
-            return QIcon(QPixmap.fromImage(q.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
-    return QIcon()
-
-
 class ObjectsBar(QListWidget):
     """All object types with thumbnails; drag one into a layout to add it."""
 
@@ -140,7 +131,7 @@ class ObjectsBar(QListWidget):
         if c2 is None:
             return
         for ot in sorted(c2.object_types(), key=lambda o: o.name.lower()):
-            it = QListWidgetItem(type_icon(ot, 40), ot.name)
+            it = QListWidgetItem(icons.type_icon(c2, ot.name, 40), ot.name)
             it.setToolTip(f"{ot.name} ({ot.plugin})")
             it.setData(ROLE, ot)
             self.addItem(it)
@@ -463,6 +454,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e) -> None:
         if self._maybe_save():
+            if getattr(self, "_preview", None) is not None:
+                self._preview.close()
+                self._preview = None
             self.settings.setValue("win_state", self.saveState())
             self.settings.setValue("win_state_version", WIN_STATE_VERSION)
             self.settings.setValue("win_geometry", self.saveGeometry())
@@ -562,7 +556,8 @@ class MainWindow(QMainWindow):
             self.st_zoom.setText("")
             self.st_mouse.setText("")
             self.st_layer.setText("")
-        self.run_act.setText("Run layout" if v is not None else "Run project")
+        # like Construct 2: an event sheet runs the layout that uses it
+        self.run_act.setText("Run layout" if self._preview_layout_name(False) else "Run project")
 
     def _fill_layers(self) -> None:
         self.layers.blockSignals(True)
@@ -684,8 +679,12 @@ class MainWindow(QMainWindow):
         try:
             if getattr(self, "_preview", None) is None:
                 self._preview = PreviewServer()
-            url = self._preview.publish(self.ctx.proj, self.ctx.c2_install,
-                                        self._preview_layout_name(first_layout), debug)
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                url = self._preview.publish(self.ctx.proj, self.ctx.c2_install,
+                                            self._preview_layout_name(first_layout), debug, catalog=self.catalog)
+            finally:
+                QApplication.restoreOverrideCursor()
         except Exception as e:
             QMessageBox.critical(self, "Preview failed", str(e))
             return
@@ -697,26 +696,45 @@ class MainWindow(QMainWindow):
     def export_project(self) -> None:
         if self.ctx.proj is None:
             return
-        try:
-            from ..build.export import export_html5
-        except ImportError as e:
-            QMessageBox.information(self, "Export", f"Export is not available: {e}")
-            return
+        from ..build.export import BuildError, export_html5, find_java
+        from .export_dialog import ExportDialog
         if not self.ctx.c2_install:
             QMessageBox.warning(self, "Export", "Export needs Construct 2's HTML5 runtime. "
                                 "Set your Construct 2 folder in File ▸ Construct 2 folder.")
             return
-        start = self.settings.value("export_dir", str(Path(self.ctx.proj.path).parent))
-        d = QFileDialog.getExistingDirectory(self, "Export HTML5 website to folder", start)
-        if not d:
+        dlg = ExportDialog(self, str(self.ctx.proj.path), find_java() is not None)
+        if dlg.exec() != QDialog.Accepted:
             return
-        self.settings.setValue("export_dir", d)
+        o = dlg.options()
+        out = Path(o["out_dir"])
+        if out.exists() and any(out.iterdir()) and not (out / "c2runtime.js").exists():
+            if QMessageBox.question(self, "Export", f"{out} is not empty. Export into it anyway?") != QMessageBox.Yes:
+                return
+        from PySide6.QtWidgets import QProgressDialog
+        prog = QProgressDialog("Exporting…", None, 0, 0, self)
+        prog.setWindowTitle("Export project")
+        prog.setWindowModality(Qt.WindowModal)
+        prog.setMinimumDuration(0)
+        prog.show()
+
+        def step(msg):
+            prog.setLabelText(msg + "…")
+            QApplication.processEvents()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            n = export_html5(self.ctx.proj, self.ctx.c2_install, d)
-        except Exception as e:
+            res = export_html5(self.ctx.proj, self.ctx.c2_install, out, minify=o["minify"], obfuscate=o["obfuscate"],
+                               catalog=self.catalog, progress=step)
+        except (BuildError, OSError) as e:
+            QApplication.restoreOverrideCursor()
+            prog.close()
             QMessageBox.critical(self, "Export failed", str(e))
             return
-        QMessageBox.information(self, "Export", f"Exported {n} files to\n{d}\n\nOpen index.html through a web server to play.")
+        QApplication.restoreOverrideCursor()
+        prog.close()
+        msg = f"Exported {len(set(res.files))} files to\n{out}\n\nUpload the folder to a web server to play."
+        if res.warnings:
+            msg += "\n\nWarnings:\n• " + "\n• ".join(res.warnings[:10])
+        QMessageBox.information(self, "Export", msg)
 
     def _open_layout_sheet(self) -> None:
         v = self.current_layout_view()

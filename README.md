@@ -13,15 +13,17 @@ Construct 2 without conversion.
 > Linstruct is an independent, clean-room project. It is not made by, affiliated
 > with, or endorsed by Scirra Ltd. "Construct" is a trademark of Scirra Ltd. It
 > contains no Construct 2 code; it only reads and writes the project file
-> format. Optional plugin definitions are read from your own Construct 2
-> installation at run time and are never copied or redistributed.
+> format. Plugin definitions, the HTML5 runtime, page templates and texts used
+> for preview and export are read from **your own** Construct 2 installation at
+> run time and are never copied into this repository or redistributed.
 
 ## Status
 
-Early (v0.1), but usable for editing: it has been tested round-tripping real
-Construct 2 projects byte for byte. **It cannot preview, run or export games
-yet**, so keep Construct 2 around for that. Always keep backups of your projects
-(Linstruct also keeps a `.bak` of every file it overwrites).
+Early (v0.2), but usable: it has been tested round-tripping real Construct 2
+projects byte for byte, and with a Construct 2 install available it can
+preview, debug and export (HTML5) games using Construct 2's own runtime. Always
+keep backups of your projects (Linstruct also keeps a `.bak` of every file it
+overwrites).
 
 ## Features
 
@@ -32,6 +34,21 @@ yet**, so keep Construct 2 around for that. Always keep backups of your projects
   Construct 2 opens them unchanged.
 - `.capx` saves are atomic (write, verify, then replace) and keep the previous
   file as `<name>.capx.bak`.
+
+**Construct 2 style workspace** (dark theme)
+- Ribbon with File menu, Home (clipboard, undo, preview), View and Events tabs.
+- Properties bar on the left; Projects, Objects and Layers bars on the right;
+  layouts and event sheets as tabs. Bars can be moved and reset.
+- The status bar shows the active layer, mouse position and zoom.
+
+**Preview, debug and export** (needs your Construct 2 folder)
+- Run layout (F5), Debug layout with Construct 2's debugger (Ctrl+F5) and Run
+  project (Shift+F5) open in your browser from a local preview server, with
+  unsaved changes included.
+- Export to an HTML5 website with Construct 2's page template, offline support
+  files and icons; optionally minified and obfuscated with the Closure Compiler
+  from the Construct 2 install (needs Java; the Nix package includes it).
+- The project compiler is tested against data Construct 2 itself generated.
 
 **Layout editor**
 - Draws sprites with their initial animation frame, hotspot, angle, opacity and
@@ -44,7 +61,9 @@ yet**, so keep Construct 2 around for that. Always keep backups of your projects
   layer new objects go to.
 - Remembers the editor state Construct 2 saved: hidden and locked layers,
   active layer, grid size, snap to grid, show grid (toggle in View).
-- Ctrl+wheel zoom, zoom to fit.
+- Ctrl+wheel zooms at the cursor, Shift+wheel scrolls sideways, middle-drag or
+  Space+drag pans; zoom to fit, 100 %.
+- Copy, cut and paste instances (pasted at the mouse, on the current layer).
 
 **Properties**
 - Instances: position, size, angle, opacity, plugin properties, instance
@@ -52,18 +71,22 @@ yet**, so keep Construct 2 around for that. Always keep backups of your projects
 - Layouts: size, margins, event sheet. Project settings.
 
 **Event sheets**
-- Shows includes, global/local variables and constants, comments, groups,
-  events and sub-events, "or" blocks, inverted and disabled conditions, with
-  events numbered through the whole sheet like Construct 2.
-- Common built-in System conditions and actions read as sentences
-  (`score > 10`, `Add 1 to score`, `Go to Menu`) even without Construct 2
-  installed.
-- Edit events in a dialog: add, edit, delete, reorder and invert conditions and
-  actions; add events, sub-events, comments and groups; enable/disable; move.
-  Triggers ("On …") cannot be inverted, as in Construct 2.
-- With your Construct 2 folder configured, the full list of every plugin's and
-  behavior's conditions and actions is available, with proper parameter
-  editors.
+- Drawn like Construct 2's: object icons, conditions on the left and actions on
+  the right, nested sub-events, groups, comments, variables and includes,
+  numbered events, trigger and inverted markers, smooth scrolling, Ctrl+wheel
+  zoom.
+- Click, Ctrl+click and Shift+click selection; drag and drop events, sub-events,
+  conditions and actions (Ctrl+drag copies); copy, cut and paste.
+- Construct 2's keyboard shortcuts: E event, S sub-event, C condition,
+  A action, Q comment, G group, V variable, D disable, I invert, Y "or" block,
+  R replace object, Enter edit, Del delete.
+- Add/edit condition and action wizard as in Construct 2: object chooser with
+  icons (System, objects, families), conditions/actions by category with
+  descriptions and search, then parameters with matching editors (objects,
+  layers, layouts, keys, comparisons, combos, variables, audio, expressions).
+- All System and common (per-plugin feature) conditions and actions; every
+  plugin's and behavior's from your Construct 2 install, including family
+  behaviors and instance variables.
 
 **Everything is undoable** (Ctrl+Z / Ctrl+Shift+Z).
 
@@ -112,19 +135,23 @@ update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share
 
 (`Exec=linstruct` expects `linstruct` on your PATH, e.g. after `pip install .`.)
 
-### Using your Construct 2 plugins (optional)
+### Your Construct 2 folder (recommended)
 
-For readable plugin conditions/actions and the "Add condition/action" lists,
-point Linstruct at a Construct 2 installation folder (the one that contains
-`exporters/html5/plugins`): **Settings ▸ Construct 2 folder**. A Windows install
-copied over, or one inside a Wine/Bottles prefix, both work. Linstruct also
-looks in common places automatically. Without it, everything still works;
-plugin conditions/actions are just shown by name with their raw parameters.
+Point Linstruct at a Construct 2 installation folder (the one that contains
+`exporters/html5`): **File ▸ Construct 2 folder**. A Windows install copied
+over, or one inside a Wine/Bottles prefix, both work. Linstruct also looks in
+common places automatically. It is used for plugin icons and conditions/actions,
+condition/action descriptions (`languages/en-US.xml`), and for preview and
+export (the HTML5 runtime, templates, effects and the Closure Compiler).
+Without it, editing still works; plugin conditions/actions are shown by name
+with their raw parameters, and preview/export are unavailable.
+
+Minifying or obfuscating an export needs `java` on your PATH.
 
 ## Not yet supported
 
-- Preview, run and export (needs a compiler from events to Construct 2's HTML5
-  runtime data; planned).
+- Export platforms other than HTML5 website (Cordova, NW.js, …); sprite sheet
+  packing (each animation frame is exported as its own image).
 - Image and animation editor, collision polygons.
 - Creating or renaming object types, families and behaviors.
 - Effects, sounds and music import, plugin property editors for every plugin.
@@ -137,7 +164,9 @@ pip install --target .deps PySide6-Essentials
 PYTHONPATH=.deps:. python3 -m unittest discover -s tests
 ```
 
-GUI tests run headless (`QT_QPA_PLATFORM=offscreen`). Put real projects in
+GUI tests run headless (`QT_QPA_PLATFORM=offscreen`). Tests that compare with
+Construct 2's own output run when a Construct 2 install is in `c2-reference/`
+(git-ignored) or `$LINSTRUCT_C2`. Put real projects in
 `samples/` (git-ignored) and every `samples/**/*.capx` is also tested: opened
 in the full editor, edited, saved, re-opened, fully undone, and compared byte
 for byte with the original.
@@ -146,7 +175,8 @@ Project layout:
 
 ```
 linstruct/model/   project files, XML style, Construct 2 object model, plugin catalog
-linstruct/ui/      Qt windows: layout editor, event sheets, properties, main window
+linstruct/build/   expression parser, project compiler (data.js), preview server, HTML5 export
+linstruct/ui/      Qt windows: layout editor, event sheets, ACE wizard, properties, main window
 tests/             unit, GUI and round-trip tests; synthetic fixtures
 ```
 
