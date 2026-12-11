@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Linstruct
+GenericName=Construct 2 Project Editor
+Comment=Edit Construct 2 projects (.capx / .caproj) natively on Linux
+Exec=linstruct %f
+Icon=linstruct
+Terminal=false
+Categories=Development;IDE;
+Keywords=construct;construct2;capx;caproj;game;editor;
+MimeType=application/x-construct2-capx;application/x-construct2-project;
+StartupNotify=true
+StartupWMClass=linstruct

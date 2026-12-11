@@ -17,23 +17,18 @@
           pyproject = true;
           build-system = [ pkgs.python3Packages.setuptools ];
           dependencies = [ pkgs.python3Packages.pyside6 ];
-          nativeBuildInputs = [ pkgs.qt6.wrapQtAppsHook pkgs.copyDesktopItems ];
+          nativeBuildInputs = [ pkgs.qt6.wrapQtAppsHook ];
           buildInputs = [ pkgs.qt6.qtbase pkgs.qt6.qtwayland ];
           # pyproject names the PyPI wheel; nixpkgs ships the full pyside6
           pythonRemoveDeps = [ "PySide6-Essentials" ];
           dontWrapQtApps = true;
           preFixup = ''makeWrapperArgs+=("''${qtWrapperArgs[@]}")'';
-          desktopItems = [
-            (pkgs.makeDesktopItem {
-              name = "linstruct";
-              desktopName = "Linstruct";
-              genericName = "Construct 2 project editor";
-              exec = "linstruct %f";
-              icon = "applications-development";
-              categories = [ "Development" "Game" ];
-              mimeTypes = [ "application/x-construct2-capx" ];
-            })
-          ];
+          # menu entry, icon and .capx/.caproj file types (see data/)
+          postInstall = ''
+            install -Dm644 data/linstruct.desktop $out/share/applications/linstruct.desktop
+            install -Dm644 linstruct/resources/linstruct.svg $out/share/icons/hicolor/scalable/apps/linstruct.svg
+            install -Dm644 data/linstruct-mime.xml $out/share/mime/packages/linstruct.xml
+          '';
           nativeCheckInputs = [ pkgs.python3Packages.pyside6 ];
           checkPhase = ''
             runHook preCheck

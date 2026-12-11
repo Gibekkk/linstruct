@@ -21,3 +21,6 @@ linstruct = "linstruct.ui.main_window:run"
 
 [tool.setuptools.packages.find]
 include = ["linstruct*"]
+
+[tool.setuptools.package-data]
+linstruct = ["resources/*.svg"]

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Linstruct icon: a layout canvas with snapped blocks and an "L" -->
+  <rect x="6" y="6" width="116" height="116" rx="24" fill="#2b3a55"/>
+  <rect x="18" y="22" width="92" height="66" rx="8" fill="#7fb7ff"/>
+  <g stroke="#ffffff" stroke-opacity="0.35" stroke-width="1.5">
+    <path d="M41 22v66M64 22v66M87 22v66M18 44h92M18 66h92"/>
+  </g>
+  <rect x="18" y="72" width="92" height="16" fill="#8b5a2b"/>
+  <rect x="70" y="46" width="17" height="26" rx="3" fill="#2f9e5a"/>
+  <rect x="91" y="56" width="12" height="16" rx="3" fill="#f2b33d" transform="rotate(12 97 64)"/>
+  <path d="M30 34v38h26" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="18" y="96" width="92" height="14" rx="5" fill="#ffffff" fill-opacity="0.9"/>
+  <rect x="24" y="100" width="30" height="6" rx="3" fill="#2b3a55"/>
+  <rect x="60" y="100" width="44" height="6" rx="3" fill="#7fb7ff"/>
+</svg>

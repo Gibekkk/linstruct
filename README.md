@@ -100,6 +100,18 @@ pip install --target .deps PySide6-Essentials   # or: pip install .
 ./linstruct.sh "My game.capx"
 ```
 
+To get a menu entry, icon and "Open with Linstruct" for `.capx`/`.caproj`
+files without Nix:
+
+```sh
+install -Dm644 data/linstruct.desktop ~/.local/share/applications/linstruct.desktop
+install -Dm644 linstruct/resources/linstruct.svg ~/.local/share/icons/hicolor/scalable/apps/linstruct.svg
+install -Dm644 data/linstruct-mime.xml ~/.local/share/mime/packages/linstruct.xml
+update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share/applications
+```
+
+(`Exec=linstruct` expects `linstruct` on your PATH, e.g. after `pip install .`.)
+
 ### Using your Construct 2 plugins (optional)
 
 For readable plugin conditions/actions and the "Add condition/action" lists,

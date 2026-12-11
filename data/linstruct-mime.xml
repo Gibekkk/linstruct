@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-construct2-capx">
+    <comment>Construct 2 project (single file)</comment>
+    <sub-class-of type="application/zip"/>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.capx" weight="80"/>
+  </mime-type>
+  <mime-type type="application/x-construct2-project">
+    <comment>Construct 2 project (folder)</comment>
+    <sub-class-of type="application/xml"/>
+    <generic-icon name="text-xml"/>
+    <glob pattern="*.caproj" weight="80"/>
+  </mime-type>
+</mime-info>

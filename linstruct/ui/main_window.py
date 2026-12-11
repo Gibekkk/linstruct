@@ -440,6 +440,10 @@ def main(argv: list[str]) -> int:
     app = QApplication(argv)
     app.setApplicationName(APP)
     app.setOrganizationName(APP)
+    # ties windows to linstruct.desktop (Wayland app id / taskbar icon)
+    app.setDesktopFileName("linstruct")
+    bundled = Path(__file__).resolve().parent.parent / "resources" / "linstruct.svg"
+    app.setWindowIcon(QIcon.fromTheme("linstruct", QIcon(str(bundled))))
     w = MainWindow()
     w.show()
     if len(argv) > 1 and os.path.exists(argv[1]):
