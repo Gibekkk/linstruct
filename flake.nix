@@ -12,7 +12,7 @@
       packages = forAll (pkgs: rec {
         linstruct = pkgs.python3Packages.buildPythonApplication {
           pname = "linstruct";
-          version = "0.2.0";
+          version = "0.3.0";
           src = ./.;
           pyproject = true;
           build-system = [ pkgs.python3Packages.setuptools ];

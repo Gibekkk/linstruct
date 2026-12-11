@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, 
 
 # theme icon name -> QStyle fallback (for desktops without an icon theme)
 _FALLBACK = {
+    "layer-new": QStyle.SP_FileDialogNewFolder,
+    "list-add": QStyle.SP_FileDialogNewFolder,
     "document-new": QStyle.SP_FileIcon,
     "document-open": QStyle.SP_DialogOpenButton,
     "document-save": QStyle.SP_DialogSaveButton,

@@ -419,7 +419,7 @@ RICH_LAYOUT = "\n".join([
     _layer("Main", "100000000000012", [
         _inst("Ground", 10, 0, 900, 3000, 180, hx=0, hy=0, props=TILED_PROPS),
         _inst("Player", 11, 400, 900, 96, 128, hy=1, props=SPRITE_PROPS, extra=PLATFORM),
-        _inst("Player", 12, 900, 900, -96, 128, angle=30, hy=1, props=SPRITE_PROPS, extra=PLATFORM),
+        _inst("Player", 12, 900, 900, -96, 128, angle=0.5235987756, hy=1, props=SPRITE_PROPS, extra=PLATFORM),
     ], transparent=1),
     _layer("HUD", "100000000000013", [
         _inst("Score", 13, 20, 20, 300, 40, hx=0, hy=0, props=TEXT_PROPS),

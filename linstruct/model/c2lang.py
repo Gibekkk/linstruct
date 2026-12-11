@@ -48,3 +48,33 @@ def load(install: str) -> dict:
                 out[(owner, kind, int(key))] = {"name": s[key], "display": disp, "desc": s.get(f"{key}-desc", ""),
                                                 "params": params}
     return out
+
+
+@lru_cache(maxsize=256)
+def lookup(install: str, key: str) -> str | None:
+    """A language-file string by path, e.g. 'project\\misc\\text-initialtext' (used as default
+    property values in plugins' edittime.js). None when not found."""
+    f = Path(install) / "languages" / "en-US.xml"
+    parts = [p for p in key.replace("/", "\\").split("\\") if p]
+    if not f.is_file() or len(parts) < 2:
+        return None
+    root = _tree(str(f))
+    if root is None:
+        return None
+    node = root
+    for g in parts[:-1]:
+        node = next((x for x in node.findall("group") if x.get("name") == g), None)
+        if node is None:
+            return None
+    s = next((x for x in node.findall("string") if x.get("id") == parts[-1]), None)
+    return " ".join((s.text or "").split()) if s is not None else None
+
+
+@lru_cache(maxsize=2)
+def _tree(path: str):
+    try:
+        src = Path(path).read_text(encoding="utf-8-sig", errors="replace")
+        src = re.sub(r"&(?!(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)", "&amp;", src)
+        return ET.fromstring(src)
+    except (OSError, ET.ParseError):
+        return None

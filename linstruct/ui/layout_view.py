@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import xml.etree.ElementTree as ET
 
 import shiboken6
@@ -106,7 +107,7 @@ class InstanceItem(QGraphicsItem):
         self.hx = i.world("hotspotX", 0.5)
         self.hy = i.world("hotspotY", 0.5)
         self.setPos(i.world("x"), i.world("y"))
-        self.setRotation(i.world("angle"))
+        self.setRotation(math.degrees(i.world("angle")))     # stored in radians
         self.setOpacity(max(0.15, min(1.0, i.world("opacity", 1.0))))
         self.flip_x = i.world("width", 32) < 0
         self.flip_y = i.world("height", 32) < 0
@@ -353,7 +354,11 @@ class LayoutView(QGraphicsView):
                 if inst.uid in sel:
                     it.setSelected(True)
         self.scene_.blockSignals(False)
-        self._on_sel()
+        if self._sel_key() != getattr(self, "_last_sel_key", None):
+            self._on_sel()        # only when the selection really changed (keeps e.g. layer properties shown)
+
+    def _sel_key(self):
+        return tuple(sorted(it.inst.uid for it in self.scene_.selectedItems() if isinstance(it, InstanceItem)))
 
     def _on_changed(self, rel: str) -> None:
         if rel in (self.layout.rel, "") or rel.startswith(("Animations/", "Textures/")) or rel == self.ctx.proj.caproj_name:
@@ -369,6 +374,8 @@ class LayoutView(QGraphicsView):
         self._pending = False
         if not shiboken6.isValid(self) or not shiboken6.isValid(self.scene_):
             return
+        if self.layout.rel not in self.ctx.proj.files:
+            return                # the layout was deleted; the main window closes this tab
         self.rebuild()
         self.scene_.update()
 
@@ -376,6 +383,7 @@ class LayoutView(QGraphicsView):
         if not shiboken6.isValid(self.scene_) or not shiboken6.isValid(self):
             return   # emitted while the view is being destroyed
         items = [it for it in self.scene_.selectedItems() if isinstance(it, InstanceItem)]
+        self._last_sel_key = tuple(sorted(it.inst.uid for it in items))
         self.selection_changed.emit(items[0].inst if len(items) == 1 else (self.layout if not items else [i.inst for i in items]))
 
     def selected_instances(self) -> list[Instance]:
@@ -615,20 +623,44 @@ class LayoutView(QGraphicsView):
         self.add_instance(name, pos.x(), pos.y())
         e.acceptProposedAction()
 
+    def contextMenuEvent(self, e) -> None:
+        hook = getattr(self, "menu_hook", None)
+        if hook is None:
+            return super().contextMenuEvent(e)
+        it = self.itemAt(e.pos())
+        while it is not None and not isinstance(it, InstanceItem):
+            it = it.parentItem()
+        if isinstance(it, InstanceItem) and not it.isSelected() and it.flags() & QGraphicsItem.ItemIsSelectable:
+            self.scene_.clearSelection()
+            it.setSelected(True)
+        hook(self, self.mapToScene(e.pos()), e.globalPos())
+        e.accept()
+
     def add_instance(self, type_name: str, x: float, y: float) -> None:
+        """Drop an object type from the Objects / Projects bar: a new instance with the latest
+        values of an existing one, or the plugin's defaults (like Construct 2)."""
+        from ..model import edit as E
         ot = self.ctx.c2.object_type(type_name)
         if ot is None:
             return
-        el = self._instance_template(ot)
-        if el is None:
-            QMessageBox.information(self, "Add instance",
-                f"'{type_name}' ({ot.plugin}) has no instance anywhere in the project to copy its "
-                "properties from. Place one in Construct 2 first, then you can add more here.")
+        if E.is_singleglobal(self.ctx.catalog, ot.plugin):
+            QMessageBox.information(self, "Add instance", f"'{type_name}' is a single global object: it is "
+                                    "available everywhere and has no instances to place.")
             return
-        el.set("uid", str(self.ctx.c2.next_uid()))
-        w = el.find("world")
-        set_child_text(w, "x", fmt_num(round(x)))
-        set_child_text(w, "y", fmt_num(round(y)))
+        try:
+            el = E.new_instance(self.ctx.c2, self.ctx.catalog, type_name, x, y)
+        except E.EditError as err:
+            QMessageBox.warning(self, "Add instance", str(err))
+            return
+        if el.find("world") is None:              # non-world object: belongs to the layout itself
+            parent = self.layout.el.find("nonworld-instances")
+            if parent is None:
+                from .editors import do_edit
+                do_edit(self.ctx, self, f"Add {type_name}",
+                        lambda: E.place_instance(self.ctx.c2, self.ctx.catalog, self.layout.name, None, type_name, x, y))
+                return
+            self.ctx.undo.push(InsertElement(self.ctx, self.layout.rel, parent, el, label=f"Add {type_name}"))
+            return
         layers = self.layout.layers()
         layer = next((l for l in layers if l.name == self.current_layer), layers[-1] if layers else None)
         if layer is None:
@@ -638,37 +670,8 @@ class LayoutView(QGraphicsView):
             parent = ET.Element("instances")
             eff = layer.el.find("effects")
             layer.el.insert(list(layer.el).index(eff) if eff is not None else len(layer.el), parent)
+        self._select_after_rebuild = {int(el.get("uid"))}
         self.ctx.undo.push(InsertElement(self.ctx, self.layout.rel, parent, el, label=f"Add {type_name}"))
-
-    def _instance_template(self, ot: ObjectType) -> ET.Element | None:
-        """Copy an existing instance of this type (its properties match the plugin)."""
-        for lay in self.ctx.c2.layouts():
-            for inst in lay.all_instances():
-                if inst.type == ot.name and inst.el.find("world") is not None:
-                    return copy.deepcopy(inst.el)
-        if ot.plugin == "Sprite" and ot.animations():
-            anim = ot.animations()[0]
-            pm = self.pixmaps.get(self.ctx, anim.frame_path(0))
-            w, h = (pm.width(), pm.height()) if pm else (64, 64)
-            fr = anim.frames[0] if anim.frames else None
-            el = ET.Element("instance", {"type": ot.name, "uid": "0"})
-            props = ET.SubElement(el, "properties")
-            for k, v in (("initial-visibility", "Visible"), ("initial-animation", anim.name),
-                         ("initial-frame", "0"), ("effect", "(none)"), ("collisions", "Enabled")):
-                ET.SubElement(props, k).text = v
-            ivs = ot.instance_variables()
-            if ivs:
-                iv = ET.SubElement(el, "instance-variables")
-                for v in ivs:
-                    ET.SubElement(iv, v.get("name", "var")).text = v.text or ("0" if v.get("type") == "number" else "")
-            world = ET.SubElement(el, "world")
-            hx = fr.get("hotspotX", "0.5") if fr is not None else "0.5"
-            hy = fr.get("hotspotY", "0.5") if fr is not None else "0.5"
-            for k, v in (("x", "0"), ("y", "0"), ("z", "0"), ("width", str(w)), ("height", str(h)),
-                         ("depth", "0"), ("hotspotX", hx), ("hotspotY", hy), ("angle", "0"), ("opacity", "1")):
-                ET.SubElement(world, k).text = v
-            return el
-        return None
 
     def set_layer_locked(self, name: str, locked: bool) -> None:
         (self.locked_layers.add if locked else self.locked_layers.discard)(name)

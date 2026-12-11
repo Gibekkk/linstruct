@@ -21,6 +21,7 @@ class Context(QObject):
     changed = Signal(str)          # rel path of the file that changed ("" = project structure)
     selection = Signal(object)     # selected item (Instance, ObjectType, Layout, ...)
     project_loaded = Signal()
+    renamed = Signal(str, str)     # a project file moved (old rel, new rel), e.g. a layout was renamed
 
     def __init__(self) -> None:
         super().__init__()
@@ -28,6 +29,7 @@ class Context(QObject):
         self.c2: C2Project | None = None
         self.undo = QUndoStack(self)
         self.c2_install: str = ""   # optional: path to a Construct 2 install (plugins, runtime)
+        self.catalog = None         # Catalog of that install (set by the main window)
 
     def load(self, proj: Project) -> None:
         self.proj = proj
@@ -132,6 +134,58 @@ class RemoveElement(QUndoCommand):
     def undo(self) -> None:
         self.parent.insert(self.index, self.child)
         self.ctx.touch(self.rel)
+
+
+class ProjectEdit(QUndoCommand):
+    """A structural edit over any number of project files (rename an object everywhere, add a
+    layout, ...) as one undo step. `fn` does the work through the normal model API on private
+    copies of the documents (Project.begin_edit), so trees held elsewhere stay valid."""
+
+    def __init__(self, ctx: Context, label: str, fn: Callable[[], object]):
+        super().__init__(label)
+        self.ctx, self.fn = ctx, fn
+        self.before = self.after = None
+        self.result = None
+        self.error: Exception | None = None
+
+    def redo(self) -> None:
+        proj = self.ctx.proj
+        if self.after is None:
+            before = proj.begin_edit()
+            try:
+                self.result = self.fn()
+            except Exception as e:      # leave the project untouched; push() caller checks .error
+                proj.abort_edit(before)
+                self.error = e
+                self.setObsolete(True)
+                return
+            self.before, self.after = before, proj.end_edit(before)
+            changed = set(self.after.docs) | {r for r in set(before.files) | set(self.after.files)
+                                              if before.files.get(r) is not self.after.files.get(r)}
+        else:
+            changed = proj.apply_state(self.after, self.before)
+        self._emit(changed, self.after.renames)
+
+    def undo(self) -> None:
+        if self.after is None:
+            return
+        self._emit(self.ctx.proj.apply_state(self.before, self.after), self.before.renames)
+
+    def _emit(self, changed: set[str], renames=()) -> None:
+        for old, new in renames:
+            self.ctx.renamed.emit(old, new)
+        for rel in sorted(changed):
+            self.ctx.changed.emit(rel)
+        self.ctx.changed.emit("")          # project structure
+
+
+def run_edit(ctx: Context, label: str, fn: Callable[[], object]):
+    """Push a ProjectEdit; re-raises what `fn` raised (the project is left unchanged then)."""
+    cmd = ProjectEdit(ctx, label, fn)
+    ctx.undo.push(cmd)
+    if cmd.error is not None:
+        raise cmd.error
+    return cmd.result
 
 
 class Callback(QUndoCommand):

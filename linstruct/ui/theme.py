@@ -15,6 +15,13 @@ DARK = {
 
 STYLE = """
 QToolTip { border: 1px solid #4a4f55; }
+QTreeView::item, QListView::item { padding: 2px 1px; }
+QTreeView::indicator, QListView::indicator {
+    width: 13px; height: 13px; border: 1px solid #8a929c; border-radius: 3px; background: #1f2124; }
+QTreeView::indicator:checked, QListView::indicator:checked {
+    background: #2f6bb0; border-color: #6aa3e0; image: url(@CHECK@); }
+QTreeView::indicator:disabled, QListView::indicator:disabled { border-color: #50555c; }
+QHeaderView::section { padding: 3px 6px; }
 QDockWidget::title { background: #34383d; padding: 4px 6px; }
 QTabBar::tab:selected { color: #ffffff; }
 QStatusBar { background: #24272a; }
@@ -30,4 +37,6 @@ def apply_dark(app: QApplication) -> None:
         pal.setColor(QPalette.Disabled, role, QColor("#73787e"))
     pal.setColor(QPalette.Disabled, QPalette.Highlight, QColor("#3b3f44"))
     app.setPalette(pal)
-    app.setStyleSheet(STYLE)
+    from pathlib import Path
+    check = (Path(__file__).resolve().parent.parent / "resources" / "check.svg").as_posix()
+    app.setStyleSheet(STYLE.replace("@CHECK@", check))

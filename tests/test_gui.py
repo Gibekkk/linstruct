@@ -166,18 +166,36 @@ class Gui(unittest.TestCase):
                         return g.child(j)
             return None
         self.assertIsNotNone(row("Angle"))
-        row("Angle").setText(1, "45")
-        self.pump()
-        self.assertEqual(self.instance_el().world("angle"), 45)
+        from PySide6.QtWidgets import QComboBox, QLineEdit
+        from linstruct.ui.properties import Delegate
+
+        def edit(label, text):
+            """Type into the row's editor and commit it, like a user would."""
+            it = row(label)
+            idx = props.indexFromItem(it, 1)
+            d = props.itemDelegate()
+            ed = d.createEditor(props.viewport(), None, idx)
+            d.setEditorData(ed, idx)
+            if isinstance(ed, QComboBox):
+                ed.setCurrentText(text)
+            else:
+                ed.setText(text)
+            d.setModelData(ed, props.model(), idx)
+            ed.deleteLater()
+            self.pump()
+        edit("Angle", "45")                            # shown in degrees, stored in radians
+        self.assertAlmostEqual(self.instance_el().world("angle"), 0.785398163397, places=9)
         self.assertAlmostEqual(v.items_by_uid[3].rotation(), 45)
         self.assertEqual(row("Angle").text(1), "45")   # panel refreshed after the edit
-        row("Angle").setText(1, "abc")                 # non-numbers are rejected
-        self.pump()
-        self.assertEqual(self.instance_el().world("angle"), 45)
+        edit("Angle", "abc")                           # non-numbers are rejected
+        self.assertAlmostEqual(self.instance_el().world("angle"), 0.785398163397, places=9)
         self.assertEqual(row("Angle").text(1), "45")
-        row("Initial animation").setText(1, "Hover")   # text property
-        self.pump()
+        self.assertEqual(row("Initial animation").text(1), self.instance_el().initial_animation)
+        edit("Initial animation", "Hover")             # drop-down of the sprite's animations
         self.assertEqual(self.instance_el().initial_animation, "Hover")
+        self.w.ctx.undo.undo()
+        self.pump()
+        self.assertNotEqual(self.instance_el().initial_animation, "Hover")
 
     # ---- event sheets ----
     def _sheet(self, name):

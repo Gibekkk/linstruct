@@ -92,7 +92,8 @@ def system_pixmap(size: int = 16) -> QPixmap:
 
 
 def type_pixmap(c2, name: str, size: int = 16) -> QPixmap:
-    """Icon for an object type, family or System."""
+    """Icon for an object type, family or System. A family shows its first member's icon,
+    exactly like Construct 2 (the plugin icon when it has no members)."""
     if name == "System":
         return system_pixmap(size)
     key = (id(c2), name, size)
@@ -126,14 +127,6 @@ def type_pixmap(c2, name: str, size: int = 16) -> QPixmap:
         colours = {"Text": "#4a7fc1", "Keyboard": "#6d6d6d", "Mouse": "#6d6d6d", "Touch": "#6d6d6d",
                    "Audio": "#b5651d", "Function": "#7b4fa0", "Browser": "#2f8f6f", "Sprite": "#3d8b3d"}
         pm = _letter(size, plugin[:1].upper(), colours.get(plugin, "#56606b"))
-    if fam is not None:   # family marker: a small blue badge, like a stack
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.Antialiasing)
-        s = max(5, size // 2.6)
-        p.setPen(QPen(QColor("#1b1e20"), 1))
-        p.setBrush(QColor("#4c9be8"))
-        p.drawEllipse(QRectF(size - s - 0.5, size - s - 0.5, s, s))
-        p.end()
     _cache[key] = pm
     return pm
 
@@ -196,3 +189,9 @@ def badge(text: str, colour: str, size: int = 16) -> QPixmap:
 
 def clear() -> None:
     _cache.clear()
+
+
+def forget_project(c2) -> None:
+    """Drop the cached object icons of one project (after its images or objects changed)."""
+    for k in [k for k in _cache if k[0] == id(c2)]:
+        del _cache[k]

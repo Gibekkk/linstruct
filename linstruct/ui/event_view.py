@@ -201,7 +201,7 @@ class EventSheetView(QAbstractScrollArea):
     def _deferred_rebuild(self) -> None:
         self._pending = False
         import shiboken6
-        if shiboken6.isValid(self):
+        if shiboken6.isValid(self) and self.sheet.rel in self.ctx.proj.files:
             self.rebuild()
 
     def rebuild(self) -> None:

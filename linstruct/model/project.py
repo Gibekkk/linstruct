@@ -10,6 +10,7 @@ as <name>.bak, so a crash or a bug never leaves the user without a project.
 """
 from __future__ import annotations
 
+import copy
 import os
 import shutil
 import tempfile
@@ -34,6 +35,22 @@ class _ZipStyle:
     order: list[str] = field(default_factory=list)
 
 
+def _same_tree(a: ET.Element, b: ET.Element) -> bool:
+    if a.tag != b.tag or a.attrib != b.attrib or (a.text or "") != (b.text or "") \
+            or (a.tail or "") != (b.tail or "") or len(a) != len(b):
+        return False
+    return all(_same_tree(x, y) for x, y in zip(a, b))
+
+
+@dataclass
+class EditState:
+    files: dict
+    dirty: set
+    removed: set
+    docs: dict          # rel -> tree (None: not loaded)
+    renames: list = field(default_factory=list)   # (old, new) file renames to reach this state
+
+
 class Project:
     def __init__(self) -> None:
         self.path: Path | None = None     # .capx file or the .caproj file
@@ -44,6 +61,7 @@ class Project:
         self._removed: set[str] = set()
         self._zip = _ZipStyle()
         self.caproj_name = ""             # e.g. "Sway or Beat It.caproj"
+        self._cow: dict[str, ET.Element | None] | None = None   # see begin_edit()
 
     # ---- loading -------------------------------------------------------------
 
@@ -107,7 +125,69 @@ class Project:
             if rel not in self.files:
                 raise ProjectError(f"Missing project file: {rel}")
             self._docs[rel] = xmlio.parse(self.files[rel])
+        if self._cow is not None and rel not in self._cow:
+            # copy on first use, so the original tree stays intact for undo
+            self._cow[rel] = self._docs[rel]
+            self._docs[rel] = copy.deepcopy(self._docs[rel])
         return self._docs[rel]
+
+    # ---- multi-file edits as one undoable step ----------------------------------
+    def begin_edit(self) -> "EditState":
+        """Start a structural edit. Documents read from now on are private copies; the trees
+        other code holds (views, earlier undo commands) are never modified."""
+        if self._cow is not None:
+            raise ProjectError("Nested project edits")
+        self._cow = {}
+        self._renames = []
+        return EditState(dict(self.files), set(self._dirty), set(self._removed), {})
+
+    def end_edit(self, before: "EditState") -> "EditState":
+        """Finish the edit; returns the after-state. Use apply_state() to undo / redo."""
+        cow, self._cow = self._cow or {}, None
+        for rel in list(cow):          # documents that were only read go back to the original tree
+            orig, cur = cow[rel], self._docs.get(rel)
+            if orig is not None and cur is not None and rel in self.files and _same_tree(orig, cur):
+                self._docs[rel] = orig
+                del cow[rel]
+        before.docs = dict(cow)
+        after = EditState(dict(self.files), set(self._dirty), set(self._removed),
+                          {rel: self._docs.get(rel) for rel in cow})
+        after.renames = list(getattr(self, "_renames", []))
+        before.renames = [(n, o) for o, n in reversed(after.renames)]
+        self._renames = []
+        return after
+
+    def abort_edit(self, before: "EditState") -> None:
+        """Throw away everything done since begin_edit()."""
+        after = self.end_edit(before)
+        self.apply_state(before, after)
+        self._dirty, self._removed = set(before.dirty), set(before.removed)
+
+    def apply_state(self, state: "EditState", other: "EditState") -> set[str]:
+        """Switch to `state` (the before- or after-state of an edit, `other` being the opposite one).
+        Only what the edit itself changed is switched; returns those paths."""
+        for rel, el in state.docs.items():
+            if el is None:
+                self._docs.pop(rel, None)
+            else:
+                self._docs[rel] = el
+        files_changed = {r for r in set(state.files) | set(other.files)
+                         if state.files.get(r) is not other.files.get(r)}
+        for r in files_changed:
+            if r in state.files:
+                self.files[r] = state.files[r]
+            else:
+                self.files.pop(r, None)
+                self._docs.pop(r, None)
+        changed = set(state.docs) | files_changed
+        for r in changed:
+            if r in self.files:
+                self._dirty.add(r)
+                self._removed.discard(r)
+            else:
+                self._dirty.discard(r)
+                self._removed.add(r)
+        return changed
 
     def has(self, rel: str) -> bool:
         return rel in self.files
@@ -119,26 +199,37 @@ class Project:
     def modified(self) -> bool:
         return bool(self._dirty or self._removed)
 
+    def _cow_note(self, rel: str) -> None:
+        if self._cow is not None and rel not in self._cow:
+            self._cow[rel] = self._docs.get(rel)
+
     def set_file(self, rel: str, data: bytes) -> None:
         """Add/replace a non-XML file (e.g. an image)."""
+        self._cow_note(rel)
         self.files[rel] = data
         self._docs.pop(rel, None)
         self._removed.discard(rel)
         self._dirty.add(rel)
 
     def add_doc(self, rel: str, root: ET.Element) -> None:
+        self._cow_note(rel)
         self.files[rel] = b""
         self._docs[rel] = root
         self._removed.discard(rel)
         self._dirty.add(rel)
 
     def remove_file(self, rel: str) -> None:
+        self._cow_note(rel)
         self.files.pop(rel, None)
         self._docs.pop(rel, None)
         self._dirty.discard(rel)
         self._removed.add(rel)
 
     def rename_file(self, old: str, new: str) -> None:
+        self._cow_note(old)
+        self._cow_note(new)
+        if self._cow is not None:
+            self._renames.append((old, new))
         data = self.files.pop(old)
         self.files[new] = data
         if old in self._docs:

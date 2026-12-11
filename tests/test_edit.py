@@ -1,0 +1,343 @@
+"""Structural edits (model/edit.py): objects, families, variables, behaviors, layouts, sheets,
+layers, files and animations, each as one undoable step that keeps the project consistent."""
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+if (ROOT / ".deps").is_dir():
+    sys.path.insert(0, str(ROOT / ".deps"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from linstruct.model import edit as E  # noqa: E402
+from linstruct.model.aces import Catalog  # noqa: E402
+from linstruct.model.c2 import C2Project  # noqa: E402
+from linstruct.model.project import Project  # noqa: E402
+
+RICH = ROOT / "tests" / "fixtures" / "rich.capx"
+C2 = Path(os.environ.get("LINSTRUCT_C2", ROOT / "c2-reference"))
+CAT = Catalog.load(str(C2)) if (C2 / "exporters" / "html5").is_dir() else None
+
+
+def setUpModule():
+    if not RICH.exists():
+        import make_fixture
+        make_fixture.build_rich(RICH)
+
+
+def aces(c2):
+    out = []
+    for es in c2.event_sheets():
+        for a in es.el.iter():
+            if a.tag in ("condition", "action"):
+                out.append((es.name, a.get("type"), a.get("behavior"), a.get("name"),
+                            [p.text for p in a.findall("param")]))
+    return out
+
+
+class EditTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        shutil.copy(RICH, self.tmp / "r.capx")
+        self.proj = Project.open(self.tmp / "r.capx")
+        self.c2 = C2Project(self.proj)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def step(self, fn):
+        """Run fn as one edit; returns (before, after) states for undo/redo checks."""
+        before = self.proj.begin_edit()
+        try:
+            fn()
+        except Exception:
+            self.proj.abort_edit(before)
+            raise
+        return before, self.proj.end_edit(before)
+
+    def undo(self, st):
+        self.proj.apply_state(st[0], st[1])
+
+    def redo(self, st):
+        self.proj.apply_state(st[1], st[0])
+
+    def reopen(self):
+        self.proj.save()
+        self.proj = Project.open(self.tmp / "r.capx")
+        self.c2 = C2Project(self.proj)
+
+    # ---- objects ----
+    def test_insert_sprite_place_and_undo(self):
+        st = self.step(lambda: E.insert_object(self.c2, CAT, "Sprite", "Enemy"))
+        t = self.c2.object_type("Enemy")
+        self.assertIsNotNone(t)
+        self.assertTrue(self.proj.has("Animations/Enemy/Default/000.png"))
+        st2 = self.step(lambda: E.place_instance(self.c2, CAT, "Level 1", "Main", "Enemy", 100, 50))
+        insts = [i for i in self.c2.layout("Level 1").all_instances() if i.type == "Enemy"]
+        self.assertEqual(len(insts), 1)
+        self.assertEqual(insts[0].world("x"), 100)
+        self.assertEqual(insts[0].world("width"), 64)
+        self.undo(st2)
+        self.undo(st)
+        self.assertIsNone(self.c2.object_type("Enemy"))
+        self.assertFalse(self.proj.has("Animations/Enemy/Default/000.png"))
+        self.redo(st)
+        self.assertIsNotNone(self.c2.object_type("Enemy"))
+        self.reopen()
+        self.assertIsNotNone(self.c2.object_type("Enemy"))
+        self.assertTrue(self.proj.has("Animations/Enemy/Default/000.png"))
+
+    def test_insert_rejects_duplicates_and_bad_names(self):
+        with self.assertRaises(E.EditError):
+            self.step(lambda: E.insert_object(self.c2, CAT, "Sprite", "Player"))
+        with self.assertRaises(E.EditError):
+            self.step(lambda: E.insert_object(self.c2, CAT, "Sprite", "bad name"))
+        name = None
+
+        def f():
+            nonlocal name
+            name = E.insert_object(self.c2, CAT, "Sprite")
+        self.step(f)
+        self.assertTrue(name.startswith("Sprite"))
+        if CAT is not None:
+            with self.assertRaises(E.EditError):    # only one Mouse
+                self.step(lambda: E.insert_object(self.c2, CAT, "Mouse"))
+
+    def test_rename_object_everywhere(self):
+        st = self.step(lambda: E.rename_object(self.c2, CAT, "Player", "Hero"))
+        self.assertIsNone(self.c2.object_type("Player"))
+        self.assertIsNotNone(self.c2.object_type("Hero"))
+        self.assertTrue(self.proj.has("Animations/Hero/Run/000.png"))
+        self.assertFalse(self.proj.has("Animations/Player/Run/000.png"))
+        types = {i.type for l in self.c2.layouts() for i in l.all_instances()}
+        self.assertIn("Hero", types)
+        self.assertNotIn("Player", types)
+        a = aces(self.c2)
+        self.assertIn(("Level", "Mouse", None, "Cursor is over object", ["Hero"]), a)
+        self.assertIn(("Level", "Hero", "Platform", "Set max speed", ["speed * 33"]), a)
+        self.undo(st)
+        self.assertIsNotNone(self.c2.object_type("Player"))
+        self.assertIn(("Level", "Mouse", None, "Cursor is over object", ["Player"]), aces(self.c2))
+
+    def test_rename_inside_expressions(self):
+        es = self.c2.event_sheet("Level")
+        act = next(a for a in es.el.iter("action") if a.get("name") == "Set text")
+        act.find("param").text = '"x" & Player.X & Player(0).Platform.Speed & PlayerX & Score.Text'
+        self.step(lambda: E.rename_object(self.c2, CAT, "Player", "Hero"))
+        act = next(a for a in self.c2.event_sheet("Level").el.iter("action") if a.get("name") == "Set text")
+        self.assertEqual(act.find("param").text, '"x" & Hero.X & Hero(0).Platform.Speed & PlayerX & Score.Text')
+
+    def test_delete_object_removes_instances_events_files(self):
+        st = self.step(lambda: E.delete_object(self.c2, CAT, "Player"))
+        self.assertIsNone(self.c2.object_type("Player"))
+        self.assertFalse(any(i.type == "Player" for l in self.c2.layouts() for i in l.all_instances()))
+        self.assertFalse(any("Player" in (a[1], *a[4]) for a in aces(self.c2)))
+        self.assertFalse(self.proj.has("Animations/Player/Run/000.png"))
+        self.undo(st)
+        self.assertTrue(self.proj.has("Animations/Player/Run/000.png"))
+        self.assertTrue(any(i.type == "Player" for l in self.c2.layouts() for i in l.all_instances()))
+
+    def test_delete_last_member_deletes_family(self):
+        self.step(lambda: E.delete_object(self.c2, CAT, "StartButton"))
+        self.assertIsNone(self.c2.family("Buttons"))
+        self.assertFalse(any(a[1] == "Buttons" or "Buttons" in a[4] for a in aces(self.c2)))
+
+    def test_clone_object(self):
+        self.step(lambda: E.clone_object(self.c2, CAT, "Player", "Player2"))
+        t = self.c2.object_type("Player2")
+        self.assertEqual([b.get("name") for b in t.behaviors()], ["Platform"])
+        self.assertTrue(self.proj.has("Animations/Player2/Run/001.png"))
+        sids = [e.get("sid") for e in self.c2.root.iter() if e.get("sid")]
+        self.assertEqual(len(sids), len(set(sids)))
+
+    # ---- families ----
+    def test_family_create_members_vars_behaviors(self):
+        self.step(lambda: E.insert_object(self.c2, CAT, "Sprite", "Coin"))
+        self.step(lambda: E.place_instance(self.c2, CAT, "Level 1", "Main", "Coin", 10, 10))
+        self.step(lambda: E.new_family(self.c2, CAT, "Pickups", ["Coin"]))
+        with self.assertRaises(E.EditError):
+            self.step(lambda: E.set_family_members(self.c2, CAT, "Pickups", ["Coin", "Score"]))  # Text != Sprite
+        self.step(lambda: E.add_instance_variable(self.c2, "Pickups", "value", "number", "5"))
+        coin = next(i for i in self.c2.layout("Level 1").all_instances() if i.type == "Coin")
+        self.assertEqual(coin.el.find("instance-variables").find("value").text, "5")
+        self.step(lambda: E.add_behavior(self.c2, CAT, "Pickups", "Sin" if CAT else "Sin", "Wobble"))
+        coin = next(i for i in self.c2.layout("Level 1").all_instances() if i.type == "Coin")
+        self.assertEqual([b.get("type") for b in coin.el.iter("behavior-instance")], ["Wobble"])
+        # adding a member gives its instances the family's variables and behaviors
+        self.step(lambda: E.set_family_members(self.c2, CAT, "Pickups", ["Coin", "Player"]))
+        pl = next(i for i in self.c2.layout("Level 1").all_instances() if i.type == "Player")
+        self.assertEqual(pl.el.find("instance-variables").find("value").text, "0")
+        self.assertIn("Wobble", [b.get("type") for b in pl.el.iter("behavior-instance")])
+        # removing it takes them away again
+        self.step(lambda: E.set_family_members(self.c2, CAT, "Pickups", ["Coin"]))
+        pl = next(i for i in self.c2.layout("Level 1").all_instances() if i.type == "Player")
+        self.assertNotIn("Wobble", [b.get("type") for b in pl.el.iter("behavior-instance")])
+        self.step(lambda: E.rename_object(self.c2, CAT, "Pickups", "Loot"))
+        self.assertIsNotNone(self.c2.family("Loot"))
+        self.step(lambda: E.delete_object(self.c2, CAT, "Loot"))
+        self.assertIsNone(self.c2.family("Loot"))
+        coin = next(i for i in self.c2.layout("Level 1").all_instances() if i.type == "Coin")
+        self.assertIsNone(coin.el.find("instance-variables"))
+
+    # ---- instance variables ----
+    def test_instance_variable_add_rename_retype_delete(self):
+        self.step(lambda: E.add_instance_variable(self.c2, "Player", "hp", "number", "3"))
+        insts = [i for l in self.c2.layouts() for i in l.all_instances() if i.type == "Player"]
+        self.assertTrue(all(i.el.find("instance-variables").find("hp").text == "3" for i in insts))
+        es = self.c2.event_sheet("Level")
+        act = next(a for a in es.el.iter("action") if a.get("name") == "Set max speed")
+        act.find("param").text = "Player.hp * 10 + Self.hp"
+        self.step(lambda: E.edit_instance_variable(self.c2, CAT, "Player", "hp", new_name="health"))
+        act = next(a for a in self.c2.event_sheet("Level").el.iter("action") if a.get("name") == "Set max speed")
+        self.assertEqual(act.find("param").text, "Player.health * 10 + Self.health")
+        insts = [i for l in self.c2.layouts() for i in l.all_instances() if i.type == "Player"]
+        self.assertTrue(all(i.el.find("instance-variables").find("health") is not None for i in insts))
+        self.step(lambda: E.edit_instance_variable(self.c2, CAT, "Player", "health", vtype="boolean"))
+        insts = [i for l in self.c2.layouts() for i in l.all_instances() if i.type == "Player"]
+        self.assertTrue(all(i.el.find("instance-variables").find("health").text in ("true", "false") for i in insts))
+        self.step(lambda: E.delete_instance_variable(self.c2, CAT, "Player", "health"))
+        self.assertFalse(any(a[3] == "Set max speed" for a in aces(self.c2)))   # it used the variable
+        with self.assertRaises(E.EditError):
+            self.step(lambda: E.add_instance_variable(self.c2, "Player", "1", "number"))
+
+    # ---- behaviors ----
+    def test_behavior_add_rename_delete(self):
+        self.step(lambda: E.add_behavior(self.c2, CAT, "Player", "Bullet"))
+        insts = [i for l in self.c2.layouts() for i in l.all_instances() if i.type == "Player"]
+        self.assertTrue(all("Bullet" in [b.get("type") for b in i.el.iter("behavior-instance")] for i in insts))
+        self.assertIn("Bullet", [c.get("id") for c in self.c2.root.find("used-behaviors")])
+        self.step(lambda: E.rename_behavior(self.c2, CAT, "Player", "Platform", "Plat"))
+        self.assertIn(("Level", "Player", "Plat", "Set max speed", ["speed * 33"]), aces(self.c2))
+        self.step(lambda: E.delete_behavior(self.c2, CAT, "Player", "Plat"))
+        self.assertFalse(any(a[2] == "Plat" for a in aces(self.c2)))
+        self.assertNotIn("Platform", [c.get("id") for c in self.c2.root.find("used-behaviors")])
+
+    # ---- layouts, sheets, folders ----
+    def test_layouts_and_sheets(self):
+        self.step(lambda: E.new_layout(self.c2, "Boss"))
+        self.assertIsNotNone(self.c2.layout("Boss"))
+        self.assertEqual(self.c2.layout("Boss").event_sheet, "Boss")
+        self.assertIsNotNone(self.c2.event_sheet("Boss"))
+        st = self.step(lambda: E.rename_layout(self.c2, CAT, "Menu Page", "Title"))
+        self.assertIn(("Button Functions", "System", None, "Go to layout", ["Title"]), aces(self.c2))
+        self.assertTrue(self.proj.has("Layouts/Title.xml"))
+        self.undo(st)
+        self.assertTrue(self.proj.has("Layouts/Menu Page.xml"))
+        self.assertIn(("Button Functions", "System", None, "Go to layout", ["Menu Page"]), aces(self.c2))
+        self.redo(st)
+        self.step(lambda: E.rename_event_sheet(self.c2, "Button Functions", "Buttons Logic"))
+        inc = [i.text for i in self.c2.event_sheet("Menu Page").el.iter("include")]
+        self.assertEqual(inc, ["Buttons Logic"])
+        self.step(lambda: E.duplicate_layout(self.c2, "Level 1", "Level 2"))
+        uids = [i.uid for l in self.c2.layouts() for i in l.all_instances()]
+        self.assertEqual(len(uids), len(set(uids)))
+        self.step(lambda: E.delete_layout(self.c2, CAT, "Title"))
+        self.assertFalse(any(a[3] == "Go to layout" for a in aces(self.c2)))
+        self.step(lambda: E.delete_event_sheet(self.c2, "Buttons Logic"))
+        self.assertEqual([i.text for i in self.c2.event_sheet("Menu Page").el.iter("include")], [])
+        self.step(lambda: E.new_folder(self.c2, "layouts", (), "Levels"))
+        self.step(lambda: E.move_to_folder(self.c2, "layouts", "Level 2", ("Levels",)))
+        self.reopen()
+        tree = self.c2.tree()[0]
+        sub = next(c for c in tree.children if getattr(c, "name", "") == "Levels")
+        self.assertEqual([l.name for l in sub.children], ["Level 2"])
+
+    # ---- layers ----
+    def test_layers(self):
+        self.step(lambda: E.add_layer(self.c2, "Menu Page", "UI"))
+        self.assertEqual([l.name for l in self.c2.layout("Menu Page").layers()], ["Layer 0", "UI"])
+        self.step(lambda: E.move_layer(self.c2, "Menu Page", "UI", -1))
+        self.assertEqual([l.name for l in self.c2.layout("Menu Page").layers()], ["UI", "Layer 0"])
+        self.step(lambda: E.rename_layer(self.c2, "Menu Page", "UI", "Overlay"))
+        uid = self.c2.layout("Menu Page").layers()[1].instances()[0].uid
+        self.step(lambda: E.move_instances_to_layer(self.c2, "Menu Page", [uid], "Overlay"))
+        self.assertEqual(self.c2.layout("Menu Page").layers()[0].instances()[0].uid, uid)
+        self.step(lambda: E.delete_layer(self.c2, "Menu Page", "Layer 0"))
+        with self.assertRaises(E.EditError):
+            self.step(lambda: E.delete_layer(self.c2, "Menu Page", "Overlay"))
+
+    # ---- files ----
+    def test_import_and_remove_files(self):
+        self.step(lambda: E.import_file(self.c2, "sounds", "jump.ogg", b"OggS fake"))
+        self.assertTrue(self.proj.has("Sounds/jump.ogg"))
+        self.assertIn("jump.ogg", [f.get("name") for f in self.c2.root.find("sounds-folder").iter("file")])
+        with self.assertRaises(E.EditError):
+            self.step(lambda: E.import_file(self.c2, "music", "notes.txt", b"x"))
+        self.step(lambda: E.remove_project_file(self.c2, "sounds", "jump.ogg"))
+        self.assertFalse(self.proj.has("Sounds/jump.ogg"))
+
+    # ---- animations ----
+    def test_animations_and_frames(self):
+        png = E.placeholder_png(10, 20)
+        self.step(lambda: E.add_animation(self.c2, "Player", "Jump", png))
+        self.assertTrue(self.proj.has("Animations/Player/Jump/000.png"))
+        self.step(lambda: E.add_frame(self.c2, "Player", "Jump", E.placeholder_png(5, 5), 0))
+        self.assertEqual(E.png_size(self.proj.files["Animations/Player/Jump/000.png"]), (5, 5))
+        self.assertEqual(E.png_size(self.proj.files["Animations/Player/Jump/001.png"]), (10, 20))
+        self.step(lambda: E.move_frame(self.c2, "Player", "Jump", 0, 1))
+        self.assertEqual(E.png_size(self.proj.files["Animations/Player/Jump/000.png"]), (10, 20))
+        self.step(lambda: E.set_frame(self.c2, "Player", "Jump", 0, hotspot=(0.5, 1.0),
+                                      image_points=[("Gun", 1.0, 0.5)], collision=[(0, 0), (1, 0), (1, 1)]))
+        fr = self.c2.object_type("Player").animation("Jump").frames[0]
+        self.assertEqual(fr.get("hotspotY"), "1")
+        self.assertEqual(len(fr.find("collision-poly")), 3)
+        self.step(lambda: E.delete_frame(self.c2, "Player", "Jump", 1))
+        self.assertFalse(self.proj.has("Animations/Player/Jump/001.png"))
+        self.step(lambda: E.rename_animation(self.c2, "Player", "Jump", "Leap"))
+        self.assertTrue(self.proj.has("Animations/Player/Leap/000.png"))
+        self.step(lambda: E.set_animation_attr(self.c2, "Player", "Leap", "speed", "12"))
+        self.step(lambda: E.delete_animation(self.c2, "Player", "Leap"))
+        self.assertFalse(self.proj.has("Animations/Player/Leap/000.png"))
+        self.reopen()
+        self.assertEqual([a.name for a in self.c2.object_type("Player").animations()], ["Run"])
+
+    def test_untouched_documents_are_not_kept(self):
+        st = self.step(lambda: E.rename_layer(self.c2, "Menu Page", "Layer 0", "Base"))
+        self.assertEqual(set(st[1].docs), {"Layouts/Menu Page.xml"})
+
+
+
+EX8 = C2 / "examples" / "8 direction 1 (simple movement).capx"
+
+
+@unittest.skipIf(CAT is None or not EX8.is_file(), "no Construct 2 reference install")
+class EditThenCompileTests(unittest.TestCase):
+    def test_edited_project_still_compiles(self):
+        from linstruct.build.compiler import Compiler
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            shutil.copy(EX8, tmp / "e.capx")
+            proj = Project.open(tmp / "e.capx")
+            c2 = C2Project(proj)
+            for fn in (lambda: E.insert_object(c2, CAT, "Sprite", "Enemy"),
+                       lambda: E.place_instance(c2, CAT, "Layout 1", None, "Enemy", 5, 5),
+                       lambda: E.add_behavior(c2, CAT, "Enemy", "Bullet"),
+                       lambda: E.add_instance_variable(c2, "Enemy", "hp", "number", "2"),
+                       lambda: E.insert_object(c2, CAT, "Keyboard"),
+                       lambda: E.insert_object(c2, CAT, "TiledBg", "Floor"),
+                       lambda: E.place_instance(c2, CAT, "Layout 1", None, "Floor", 0, 400),
+                       lambda: E.new_family(c2, CAT, "Movers", ["Player", "Enemy"]),
+                       lambda: E.add_behavior(c2, CAT, "Movers", "Sin"),
+                       lambda: E.rename_object(c2, CAT, "Player", "Hero"),
+                       lambda: E.rename_behavior(c2, CAT, "Hero", "8Direction", "Move"),
+                       lambda: E.new_layout(c2, "Boss")):
+                st = proj.begin_edit()
+                fn()
+                proj.end_edit(st)
+            build = Compiler(proj, CAT).compile()
+            types = [t[0] for t in build.data["project"][3]]
+            self.assertIn("Hero", types)
+            self.assertIn("Floor", types)
+            proj.save()
+            Compiler(Project.open(tmp / "e.capx"), CAT).compile()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

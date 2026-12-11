@@ -19,7 +19,7 @@ Construct 2 without conversion.
 
 ## Status
 
-Early (v0.2), but usable: it has been tested round-tripping real Construct 2
+Early (v0.3), but usable: it has been tested round-tripping real Construct 2
 projects byte for byte, and with a Construct 2 install available it can
 preview, debug and export (HTML5) games using Construct 2's own runtime. Always
 keep backups of your projects (Linstruct also keeps a `.bak` of every file it
@@ -36,14 +36,15 @@ overwrites).
   file as `<name>.capx.bak`.
 
 **Construct 2 style workspace** (dark theme)
-- Ribbon with File menu, Home (clipboard, undo, preview), View and Events tabs.
+- Ribbon with File menu, Home (clipboard, undo, preview and export, insert,
+  save), View and Events tabs.
 - Properties bar on the left; Projects, Objects and Layers bars on the right;
   layouts and event sheets as tabs. Bars can be moved and reset.
 - The status bar shows the active layer, mouse position and zoom.
 
 **Preview, debug and export** (needs your Construct 2 folder)
 - Run layout (F5), Debug layout with Construct 2's debugger (Ctrl+F5) and Run
-  project (Shift+F5) open in your browser from a local preview server, with
+  project (Shift+F5, File menu) open in your browser from a local preview server, with
   unsaved changes included.
 - Export to an HTML5 website with Construct 2's page template, offline support
   files and icons; optionally minified and obfuscated with the Closure Compiler
@@ -65,10 +66,39 @@ overwrites).
   Space+drag pans; zoom to fit, 100 %.
 - Copy, cut and paste instances (pasted at the mouse, on the current layer).
 
+**Editing the project** (all from the Projects bar's right-click menus, the
+Properties bar, the Layers bar, the layout's right-click menu and the ribbon)
+- Insert new object: every plugin of your Construct 2 install by category, with
+  icons, descriptions and search; optionally pick its image. Single global
+  objects (Keyboard, Mouse, …) can only be added once, like in Construct 2.
+- Rename, clone and delete object types and families. Renames update every
+  layout, family, container and event, including expressions
+  (`Player.X` → `Hero.X`); deleting removes the instances and the conditions and
+  actions that used it.
+- Families: create, add/remove members (same plugin only), family instance
+  variables and behaviors.
+- Instance variables (add, edit, rename, change type, delete, reorder) and
+  behaviors (add from the catalog, rename, delete, reorder), kept in sync with
+  every instance and event.
+- Animation editor for sprites: animations (add, rename, delete, speed, loop,
+  repeat, ping-pong), frames (add from files, duplicate, replace, delete,
+  reorder, duration, export, edit in your image editor with live reload),
+  origin, image points and collision polygons. Replace or externally edit
+  tiled background / texture images.
+- Layouts and event sheets: add (optionally with an event sheet), rename,
+  duplicate, delete, set first layout; folders for objects, layouts and event
+  sheets (add, rename, delete, move into).
+- Layers: add, rename, delete, reorder, move instances between layers, and all
+  layer properties.
+- Sounds, music and files: import, remove, save a copy.
+
 **Properties**
-- Instances: position, size, angle, opacity, plugin properties, instance
-  variables, behavior properties.
-- Layouts: size, margins, event sheet. Project settings.
+- Typed editors like Construct 2's: drop-downs for every plugin's and
+  behavior's options, colour and font pickers, checkboxes, numbers.
+- Instances: position, size, angle (degrees), opacity (%), layer, plugin
+  properties, instance variables, behavior properties, then the object type's
+  own properties (name, global, variables, behaviors, animations, families).
+- Object types, families, layouts, layers, event sheets and project settings.
 
 **Event sheets**
 - Drawn like Construct 2's: object icons, conditions on the left and actions on
@@ -152,9 +182,9 @@ Minifying or obfuscating an export needs `java` on your PATH.
 
 - Export platforms other than HTML5 website (Cordova, NW.js, …); sprite sheet
   packing (each animation frame is exported as its own image).
-- Image and animation editor, collision polygons.
-- Creating or renaming object types, families and behaviors.
-- Effects, sounds and music import, plugin property editors for every plugin.
+- A built-in pixel image editor (use "Edit in image editor" to edit frames in
+  your own image editor; changes come back when you save there).
+- Effects (shaders) and containers can't be added yet (existing ones are kept).
 - Construct 3 projects (`.c3p`) — different format.
 
 ## Development

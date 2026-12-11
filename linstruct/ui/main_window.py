@@ -16,10 +16,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QDockWi
 from ..model.aces import Catalog
 from ..model.c2 import EventSheet, Family, Layout, ObjectType, TreeFolder
 from ..model.project import Project, ProjectError
+from .actions import Actions
 from .context import Context
 from .event_view import EventSheetView
 from .layout_view import OBJTYPE_MIME, LayoutView
-from .properties import PropertiesView
+from .properties import LayerRef, PropertiesView
 from .ribbon import Ribbon, icon
 from . import icons
 
@@ -39,49 +40,98 @@ def guess_c2_install() -> str:
     return ""
 
 
+FOLDER_ICONS = {"layouts": "view-preview", "events": "text-x-script", "objects": "folder",
+                "families": "folder", "sounds": "audio-x-generic", "music": "audio-x-generic", "files": "folder"}
+
+
 class ProjectTree(QTreeWidget):
+    """The Projects bar. Folder items carry ("folder", kind, path); others their model object,
+    plus ROLE+1 = (kind, folder path) of the folder they are in."""
+
     def __init__(self, win: "MainWindow"):
         super().__init__()
         self.win = win
         self.setHeaderHidden(True)
         self.setDragEnabled(True)
+        self.setIconSize(QSize(20, 20))
         self.itemDoubleClicked.connect(self._open)
         self.currentItemChanged.connect(self._select)
 
+    def _path_of(self, it: QTreeWidgetItem) -> tuple[str, ...]:
+        out = []
+        while it is not None:
+            out.append(it.text(0))
+            it = it.parent()
+        return tuple(reversed(out))
+
     def rebuild(self) -> None:
+        expanded = set()
+        if self.topLevelItemCount():
+            stack = [self.topLevelItem(i) for i in range(self.topLevelItemCount())]
+            while stack:
+                it = stack.pop()
+                if it.isExpanded():
+                    expanded.add(self._path_of(it))
+                stack.extend(it.child(i) for i in range(it.childCount()))
+        cur = self._path_of(self.currentItem()) if self.currentItem() else None
+        self.blockSignals(True)
         self.clear()
         c2 = self.win.ctx.c2
         if c2 is None:
+            self.blockSignals(False)
             return
         top = QTreeWidgetItem([c2.name])
         top.setIcon(0, icon("folder-documents", self))
         top.setData(0, ROLE, "project")
         self.addTopLevelItem(top)
         for folder in c2.tree():
-            self._add_folder(top, folder)
-        self.expandToDepth(1)
+            self._add_folder(top, folder, folder.kind, ())
+        if expanded:
+            stack = [top]
+            while stack:
+                it = stack.pop()
+                p = self._path_of(it)
+                it.setExpanded(p in expanded)
+                if cur == p:
+                    self.setCurrentItem(it)
+                stack.extend(it.child(i) for i in range(it.childCount()))
+        else:
+            self.expandToDepth(1)
+        self.blockSignals(False)
 
-    def _add_folder(self, parent: QTreeWidgetItem, f: TreeFolder) -> None:
+    def _add_folder(self, parent: QTreeWidgetItem, f: TreeFolder, kind: str, path: tuple[str, ...]) -> None:
         it = QTreeWidgetItem([f.name])
         it.setIcon(0, icon("folder", self))
+        it.setData(0, ROLE, ("folder", kind, path))
         parent.addChild(it)
+        c2 = self.win.ctx.c2
         for c in f.children:
             if isinstance(c, TreeFolder):
-                self._add_folder(it, c)
+                self._add_folder(it, c, kind, path + (c.name,))
                 continue
             if isinstance(c, ObjectType):
                 ci = QTreeWidgetItem([c.name])
                 ci.setToolTip(0, c.plugin)
-                ci.setIcon(0, icons.type_icon(self.win.ctx.c2, c.name, 20))
+                ci.setIcon(0, icons.type_icon(c2, c.name, 20))
             elif isinstance(c, (Layout, EventSheet)):
                 ci = QTreeWidgetItem([Path(c.rel).stem])
                 ci.setIcon(0, icon("view-preview" if isinstance(c, Layout) else "text-x-script", self))
             elif isinstance(c, Family):
-                ci = QTreeWidgetItem([f"{c.name}  ({', '.join(c.members)})"])
-                ci.setIcon(0, icons.type_icon(self.win.ctx.c2, c.name, 20))
+                ci = QTreeWidgetItem([c.name])
+                ci.setToolTip(0, f"{c.plugin} family: {', '.join(c.members)}")
+                ci.setIcon(0, icons.type_icon(c2, c.name, 20))
+                for m in c.members:          # members under the family, like Construct 2
+                    mi = QTreeWidgetItem([m])
+                    mi.setIcon(0, icons.type_icon(c2, m, 20))
+                    mi.setData(0, ROLE, ("member", c.name, m))
+                    ci.addChild(mi)
             else:
                 ci = QTreeWidgetItem([str(c)])
+                ci.setIcon(0, icon(FOLDER_ICONS.get(kind, "text-x-generic") if kind in ("sounds", "music")
+                                   else "text-x-generic", self))
+                c = ("file", kind, str(c))
             ci.setData(0, ROLE, c)
+            ci.setData(0, ROLE + 1, (kind, path))
             it.addChild(ci)
 
     def mimeData(self, items) -> QMimeData:
@@ -90,6 +140,8 @@ class ProjectTree(QTreeWidget):
             obj = it.data(0, ROLE)
             if isinstance(obj, ObjectType):
                 md.setData(OBJTYPE_MIME, obj.name.encode())
+            elif isinstance(obj, tuple) and obj[0] == "member":
+                md.setData(OBJTYPE_MIME, obj[2].encode())
         return md
 
     def _open(self, it: QTreeWidgetItem, col: int) -> None:
@@ -98,13 +150,26 @@ class ProjectTree(QTreeWidget):
             self.win.open_layout(obj)
         elif isinstance(obj, EventSheet):
             self.win.open_sheet(obj)
+        elif isinstance(obj, ObjectType):
+            self.win.actions.edit_image(obj.name)
 
     def _select(self, it: QTreeWidgetItem | None, _prev) -> None:
         if it is None:
             return
         obj = it.data(0, ROLE)
-        if isinstance(obj, (ObjectType, Layout)) or obj == "project":
+        if isinstance(obj, (ObjectType, Family, Layout, EventSheet)) or obj == "project":
             self.win.props.show_target(obj)
+        elif isinstance(obj, tuple) and obj[0] == "member":
+            ot = self.win.ctx.c2.object_type(obj[2])
+            if ot is not None:
+                self.win.props.show_target(ot)
+
+    def keyPressEvent(self, e) -> None:
+        it = self.currentItem()
+        if it is not None and e.key() in (Qt.Key_F2, Qt.Key_Delete):
+            self.win.tree_command(it, "rename" if e.key() == Qt.Key_F2 else "delete")
+            return
+        super().keyPressEvent(e)
 
 
 class ObjectsBar(QListWidget):
@@ -159,7 +224,9 @@ class MainWindow(QMainWindow):
         self.settings = QSettings(APP, APP)
         self.ctx.c2_install = self.settings.value("c2_install", "") or guess_c2_install()
         self.catalog = Catalog.load(self.ctx.c2_install) if self.ctx.c2_install else Catalog()
+        self.ctx.catalog = self.catalog
         icons.set_catalog(self.catalog)
+        self.actions = Actions(self.ctx, self)
         self.resize(1400, 860)
 
         self.tabs = QTabWidget()
@@ -175,13 +242,14 @@ class MainWindow(QMainWindow):
         self.tree = ProjectTree(self)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
-        self.props = PropertiesView(self.ctx)
+        self.props = PropertiesView(self.ctx, self.actions)
         self.layers = QListWidget()
         self.layers.itemChanged.connect(self._layer_toggled)
         self.layers.currentItemChanged.connect(self._layer_selected)
         self.layers.setContextMenuPolicy(Qt.CustomContextMenu)
         self.layers.customContextMenuRequested.connect(self._layer_menu)
-        self.layers.setToolTip("Tick: show in editor (not saved).  Click: make active.  Right-click: lock/unlock.")
+        self.layers.setToolTip("Tick: show in editor (not saved).  Click: make active and show its properties.  "
+                               "Right-click: add, rename, delete, reorder, lock.")
         self.objects = ObjectsBar(self)
 
         # Construct 2 arrangement: Properties left; Projects right; Layers/Objects below it
@@ -202,6 +270,7 @@ class MainWindow(QMainWindow):
         self.ctx.project_loaded.connect(self._loaded)
         self.ctx.undo.cleanChanged.connect(lambda _c: self._title())
         self.ctx.changed.connect(self._structure_changed)
+        self.ctx.renamed.connect(self._file_renamed)
         self._title()
         st = self.settings.value("win_state")
         if st is not None and self.settings.value("win_state_version", 0, int) == WIN_STATE_VERSION:
@@ -271,8 +340,11 @@ class MainWindow(QMainWindow):
         f.addAction(A("&Save", self.save, QKeySequence.Save, "document-save"))
         f.addAction(A("Save &as…", self.save_as, QKeySequence.SaveAs, "document-save-as"))
         f.addSeparator()
-        export = A("&Export project…", self.export_project, None, "document-export")
+        export = A("&Export project…", self.export_project, None, "document-export",
+                   tip="Export the project as an HTML5 website")
         f.addAction(export)
+        f.addAction(A("&Run project", lambda: self.preview(debug=False, first_layout=True), "Shift+F5",
+                      "media-playback-start", tip="Preview from the first layout"))
         f.addSeparator()
         f.addAction(A("Construct 2 &folder…", self.pick_install, None, "configure"))
         f.addAction(A("&About Linstruct", self._about, None, "help-about"))
@@ -306,11 +378,17 @@ class MainWindow(QMainWindow):
                            tip="Preview with the debugger")
         g.big(self.run_act)
         g.big(self.debug_act)
-        g.small(A("Run project", lambda: self.preview(debug=False, first_layout=True), "Shift+F5",
-                  "media-playback-start", tip="Preview from the first layout"))
+        g.small(export)
+        g = home.group("Insert")
+        g.big(A("New object", self._insert_object, "Ctrl+I", "list-add",
+                tip="Insert a new object type (and place it in the current layout)"))
+        g.small(A("New layout", lambda: self.actions.new_layout(), None, "view-preview"))
+        g.small(A("New event sheet", lambda: self.actions.new_sheet(), None, "text-x-script"))
+        g.small(A("New family", lambda: self.actions.new_family(), None, "folder"))
+        g.small(A("Add layer", self._add_layer_here, None, "layer-new"))
         g = home.group("Project")
         g.big(A("Save", self.save, None, "document-save"))
-        g.big(export)
+        g.small(A("Save as…", self.save_as, None, "document-save-as"))
 
         # View
         view = rb.page("View")
@@ -454,6 +532,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e) -> None:
         if self._maybe_save():
+            self.actions.external.cleanup()
             if getattr(self, "_preview", None) is not None:
                 self._preview.close()
                 self._preview = None
@@ -484,6 +563,7 @@ class MainWindow(QMainWindow):
             return
         self.settings.setValue("c2_install", d)
         self.ctx.c2_install, self.catalog = d, cat
+        self.ctx.catalog = cat
         icons.set_catalog(cat)
         for i in range(self.tabs.count()):
             w = self.tabs.widget(i)
@@ -509,6 +589,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(self, "Open layout", f"Could not open {lay.rel}: {e}")
                 return
             v.selection_changed.connect(self.props.show_target)
+            v.menu_hook = self._layout_menu
             v.mouse_moved.connect(self._on_mouse)
             v.zoom_changed.connect(self._on_zoom)
             i = self.tabs.addTab(v, icon("view-preview", self), f"{lay.name}")
@@ -556,14 +637,12 @@ class MainWindow(QMainWindow):
             self.st_zoom.setText("")
             self.st_mouse.setText("")
             self.st_layer.setText("")
-        # like Construct 2: an event sheet runs the layout that uses it
-        self.run_act.setText("Run layout" if self._preview_layout_name(False) else "Run project")
 
     def _fill_layers(self) -> None:
         self.layers.blockSignals(True)
         self.layers.clear()
         v = self.current_layout_view()
-        if v is not None:
+        if v is not None and v.layout.rel in self.ctx.proj.files:
             for l in reversed(v.layout.layers()):   # top layer first, like C2
                 it = QListWidgetItem(l.name + ("   🔒" if l.name in v.locked_layers else ""))
                 it.setData(ROLE, l.name)
@@ -576,14 +655,29 @@ class MainWindow(QMainWindow):
 
     def _layer_menu(self, pos) -> None:
         v, it = self.current_layout_view(), self.layers.itemAt(pos)
-        if v is None or it is None:
+        if v is None:
             return
-        from PySide6.QtWidgets import QMenu
+        a, lay = self.actions, v.layout.name
+        m = QMenu(self)
+        if it is None:
+            m.addAction(icon("list-add", self), "Add layer at top…", lambda: a.add_layer(lay))
+            m.exec(self.layers.mapToGlobal(pos))
+            return
         name = it.data(ROLE)
         locked = name in v.locked_layers
-        m = QMenu(self)
+        m.addAction(icon("list-add", self), "Add layer above…", lambda: a.add_layer(lay, name))
+        m.addAction("Rename…", lambda: a.rename_layer(lay, name))
+        m.addAction(icon("edit-delete", self), "Delete…", lambda: a.delete_layer(lay, name))
+        m.addSeparator()
+        m.addAction(icon("go-up", self), "Move up", lambda: a.move_layer(lay, name, 1))
+        m.addAction(icon("go-down", self), "Move down", lambda: a.move_layer(lay, name, -1))
+        m.addSeparator()
+        sel = [i.uid for i in v.selected_instances()]
+        act = m.addAction("Move selected instances here", lambda: a.move_to_layer(lay, sel, name))
+        act.setEnabled(bool(sel))
         m.addAction("Unlock layer" if locked else "Lock layer",
                     lambda: (v.set_layer_locked(name, not locked), self._fill_layers()))
+        m.addAction("Properties", lambda: self.props.show_target(LayerRef(v.layout.rel, name)))
         m.exec(self.layers.mapToGlobal(pos))
 
     def _view_set(self, method: str, on: bool) -> None:
@@ -601,11 +695,49 @@ class MainWindow(QMainWindow):
         if v is not None and it is not None:
             v.current_layer = it.data(ROLE)
             self.st_layer.setText(f"Active layer: {v.current_layer}")
+            self.props.show_target(LayerRef(v.layout.rel, v.current_layer))
 
     def _structure_changed(self, rel: str) -> None:
-        if self.ctx.proj is not None and rel == self.ctx.proj.caproj_name:
-            self.tree.rebuild()
+        proj = self.ctx.proj
+        if proj is None:
+            return
+        if rel in ("", proj.caproj_name) or rel.startswith(("Animations/", "Textures/")):
+            self._pending_structure = True
+            if not getattr(self, "_structure_timer", False):
+                self._structure_timer = True
+                from PySide6.QtCore import QTimer
+                QTimer.singleShot(0, self._rebuild_structure)
+        v = self.current_layout_view()
+        if v is not None and rel in ("", v.layout.rel):
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, self._fill_layers)
         self._title()
+
+    def _rebuild_structure(self) -> None:
+        self._structure_timer = False
+        if not shiboken6.isValid(self) or self.ctx.proj is None:
+            return
+        icons.forget_project(self.ctx.c2)
+        self.tree.rebuild()
+        self.objects.rebuild()
+        # tabs whose layout / event sheet no longer exists (deleted, or a rename was undone elsewhere)
+        for i in reversed(range(self.tabs.count())):
+            w = self.tabs.widget(i)
+            doc = getattr(w, "layout", None) if isinstance(w, LayoutView) else getattr(w, "sheet", None)
+            if isinstance(w, (LayoutView, EventSheetView)):
+                if doc.rel not in self.ctx.proj.files:
+                    self._close_tab(i)
+                else:
+                    self.tabs.setTabText(i, doc.name)
+
+    def _file_renamed(self, old: str, new: str) -> None:
+        """A layout / event sheet was renamed (or the rename undone): keep its tab open."""
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if isinstance(w, LayoutView) and w.layout.rel == old:
+                w.layout = Layout(self.ctx.proj, new)
+            elif isinstance(w, EventSheetView) and w.sheet.rel == old:
+                w.sheet = EventSheet(self.ctx.proj, new)
 
     def _layout_do(self, name: str) -> None:
         v = self.current_layout_view()
@@ -631,25 +763,183 @@ class MainWindow(QMainWindow):
 
     def _tree_menu(self, pos) -> None:
         it = self.tree.itemAt(pos)
-        if it is None:
+        if it is None or self.ctx.c2 is None:
             return
+        m = self._tree_menu_for(it)
+        if m is not None and not m.isEmpty():
+            m.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _folder_menu(self, m: QMenu, title: str, kind: str, item: str) -> None:
+        """'Move to folder' submenu listing the folders of this kind."""
+        tops = {"objects": 2, "layouts": 0, "events": 1}
+        tree = self.ctx.c2.tree()[tops[kind]]
+        sub = m.addMenu(title)
+
+        def walk(f, path):
+            sub.addAction(" / ".join(path) or "(top level)", lambda p=path: self.actions.move_to_folder(kind, item, p))
+            for c in f.children:
+                if isinstance(c, TreeFolder):
+                    walk(c, path + (c.name,))
+        walk(tree, ())
+
+    def _tree_menu_for(self, it: QTreeWidgetItem) -> QMenu | None:
         obj = it.data(0, ROLE)
+        a = self.actions
         m = QMenu(self)
-        if isinstance(obj, Layout):
-            m.addAction("Open layout", lambda: self.open_layout(obj))
+        ico = lambda n: icon(n, self)
+        if obj == "project":
+            m.addAction(ico("list-add"), "Insert new object…", self._insert_object)
+            m.addAction(ico("view-preview"), "Add layout…", lambda: a.new_layout())
+            m.addAction(ico("text-x-script"), "Add event sheet…", lambda: a.new_sheet())
+            m.addAction("Add family…", lambda: a.new_family())
+            m.addSeparator()
+            m.addAction("Project properties", lambda: self.props.show_target("project"))
+        elif isinstance(obj, tuple) and obj[0] == "folder":
+            _, kind, path = obj
+            if kind == "layouts":
+                m.addAction(ico("view-preview"), "Add layout…", lambda: a.new_layout(path))
+            elif kind == "events":
+                m.addAction(ico("text-x-script"), "Add event sheet…", lambda: a.new_sheet(path))
+            elif kind == "objects":
+                m.addAction(ico("list-add"), "Insert new object…", lambda: self._insert_object(path))
+            elif kind == "families":
+                m.addAction("Add family…", lambda: a.new_family())
+            elif kind in ("sounds", "music", "files"):
+                m.addAction(ico("document-import"), f"Import {kind}…", lambda: a.import_files(kind, path))
+            if kind != "families":
+                m.addAction(ico("folder-new"), "Add folder…", lambda: a.new_folder(kind, path))
+            if path and kind in ("layouts", "events", "objects"):
+                m.addAction("Rename folder…", lambda: a.rename_folder(kind, path))
+                m.addAction(ico("edit-delete"), "Delete folder…", lambda: a.delete_folder(kind, path))
+        elif isinstance(obj, Layout):
+            name = obj.name
+            m.addAction(ico("document-open"), "Open layout", lambda: self.open_layout(obj))
             if obj.event_sheet:
                 es = self.ctx.c2.event_sheet(obj.event_sheet)
                 if es is not None:
-                    m.addAction("Open event sheet", lambda: self.open_sheet(es))
-            m.addAction("Run this layout", lambda: (self.open_layout(obj), self.preview(debug=False)))
-        elif isinstance(obj, EventSheet):
-            m.addAction("Open event sheet", lambda: self.open_sheet(obj))
-        elif isinstance(obj, ObjectType):
+                    m.addAction(ico("text-x-script"), "Open event sheet", lambda: self.open_sheet(es))
+            m.addAction(ico("media-playback-start"), "Run this layout",
+                        lambda: (self.open_layout(obj), self.preview(debug=False)))
+            m.addSeparator()
+            m.addAction("Rename…", lambda: a.rename_layout(name))
+            m.addAction(ico("edit-copy"), "Duplicate…", lambda: a.duplicate_layout(name))
+            m.addAction(ico("edit-delete"), "Delete…", lambda: a.delete_layout(name))
+            m.addAction("Set as first layout", lambda: a.set_first_layout(name))
+            self._folder_menu(m, "Move to folder", "layouts", name)
+            m.addSeparator()
             m.addAction("Properties", lambda: self.props.show_target(obj))
-        elif obj == "project":
-            m.addAction("Project properties", lambda: self.props.show_target("project"))
-        if not m.isEmpty():
-            m.exec(self.tree.viewport().mapToGlobal(pos))
+        elif isinstance(obj, EventSheet):
+            name = obj.name
+            m.addAction(ico("document-open"), "Open event sheet", lambda: self.open_sheet(obj))
+            m.addSeparator()
+            m.addAction("Rename…", lambda: a.rename_sheet(name))
+            m.addAction(ico("edit-delete"), "Delete…", lambda: a.delete_sheet(name))
+            self._folder_menu(m, "Move to folder", "events", name)
+            m.addSeparator()
+            m.addAction("Properties", lambda: self.props.show_target(obj))
+        elif isinstance(obj, ObjectType) or (isinstance(obj, tuple) and obj[0] == "member"):
+            name = obj.name if isinstance(obj, ObjectType) else obj[2]
+            ot = self.ctx.c2.object_type(name)
+            if ot is None:
+                return None
+            if ot.animations():
+                m.addAction("Edit animations…", lambda: a.edit_animations(name))
+            elif ot.el.find("texture") is not None:
+                m.addAction("Replace image…", lambda: a.replace_texture(name))
+                m.addAction("Edit image in image editor", lambda: a.edit_texture_externally(name))
+            m.addAction("Instance variables…", lambda: a.edit_variables(name))
+            m.addAction("Behaviors…", lambda: a.edit_behaviors(name))
+            m.addSeparator()
+            m.addAction("Rename…", lambda: a.rename_object(name))
+            m.addAction(ico("edit-copy"), "Clone object type…", lambda: a.clone_object(name))
+            m.addAction(ico("edit-delete"), "Delete…", lambda: a.delete_object(name))
+            fams = self.ctx.c2.families()
+            sub = m.addMenu("Add to family")
+            sub.addAction("New family…", lambda: a.new_family([name]))
+            for f in fams:
+                if f.plugin == ot.plugin and name not in f.members:
+                    sub.addAction(icons.type_icon(self.ctx.c2, f.name, 16), f.name,
+                                  lambda fn=f.name: a.add_to_family(name, fn))
+            if isinstance(obj, tuple):
+                m.addAction(f"Remove from family '{obj[1]}'", lambda: a.remove_from_family(name, obj[1]))
+            if isinstance(obj, ObjectType):
+                self._folder_menu(m, "Move to folder", "objects", name)
+            m.addSeparator()
+            m.addAction("Properties", lambda: self.props.show_target(ot))
+        elif isinstance(obj, Family):
+            name = obj.name
+            m.addAction("Edit members…", lambda: a.edit_family(name))
+            m.addAction("Instance variables…", lambda: a.edit_variables(name))
+            m.addAction("Behaviors…", lambda: a.edit_behaviors(name))
+            m.addSeparator()
+            m.addAction("Rename…", lambda: a.rename_object(name))
+            m.addAction(ico("edit-delete"), "Delete…", lambda: a.delete_object(name))
+            m.addSeparator()
+            m.addAction("Properties", lambda: self.props.show_target(obj))
+        elif isinstance(obj, tuple) and obj[0] == "file":
+            _, kind, name = obj
+            m.addAction(ico("document-save-as"), "Save a copy…", lambda: a.export_file(kind, name))
+            m.addAction(ico("edit-delete"), "Remove…", lambda: a.remove_file(kind, name))
+        return m
+
+    def tree_command(self, it: QTreeWidgetItem, cmd: str) -> None:
+        """F2 / Delete in the Projects bar."""
+        obj = it.data(0, ROLE)
+        a = self.actions
+        if isinstance(obj, Layout):
+            (a.rename_layout if cmd == "rename" else a.delete_layout)(obj.name)
+        elif isinstance(obj, EventSheet):
+            (a.rename_sheet if cmd == "rename" else a.delete_sheet)(obj.name)
+        elif isinstance(obj, (ObjectType, Family)):
+            (a.rename_object if cmd == "rename" else a.delete_object)(obj.name)
+        elif isinstance(obj, tuple) and obj[0] == "folder" and obj[2] and obj[1] in ("layouts", "events", "objects"):
+            (a.rename_folder if cmd == "rename" else a.delete_folder)(obj[1], obj[2])
+        elif isinstance(obj, tuple) and obj[0] == "file" and cmd == "delete":
+            a.remove_file(obj[1], obj[2])
+
+    def _insert_object(self, folder: tuple[str, ...] = ()) -> None:
+        v = self.current_layout_view()
+        if v is not None:
+            c = v.mapToScene(v.viewport().rect().center())
+            self.actions.insert_object(v.layout.name, v.current_layer, (c.x(), c.y()), folder or ())
+        else:
+            self.actions.insert_object(folder=folder or ())
+
+    def _add_layer_here(self) -> None:
+        v = self.current_layout_view()
+        if v is None:
+            QMessageBox.information(self, APP, "Open a layout first.")
+            return
+        self.actions.add_layer(v.layout.name, v.current_layer)
+
+    def _layout_menu(self, v: LayoutView, scene_pos, global_pos) -> None:
+        a = self.actions
+        m = QMenu(self)
+        x, y = scene_pos.x(), scene_pos.y()
+        m.addAction(icon("list-add", self), "Insert new object here…",
+                    lambda: a.insert_object(v.layout.name, v.current_layer, (x, y)))
+        sel = v.selected_instances()
+        m.addAction(icon("edit-paste", self), "Paste", v.paste)
+        if sel:
+            m.addAction(icon("edit-copy", self), "Copy", v.copy)
+            m.addAction(icon("edit-cut", self), "Cut", v.cut)
+            m.addAction(icon("edit-delete", self), "Delete", v.delete_selected)
+            sub = m.addMenu("Move to layer")
+            for l in reversed(v.layout.layers()):
+                sub.addAction(l.name, lambda ln=l.name: a.move_to_layer(v.layout.name, [i.uid for i in sel], ln))
+            if len(sel) == 1:
+                t = sel[0].type
+                ot = self.ctx.c2.object_type(t)
+                m.addSeparator()
+                if ot is not None and ot.animations():
+                    m.addAction(f"Edit animations of {t}…", lambda: a.edit_animations(t))
+                elif ot is not None and ot.el.find("texture") is not None:
+                    m.addAction(f"Replace image of {t}…", lambda: a.replace_texture(t))
+                m.addAction(f"Instance variables of {t}…", lambda: a.edit_variables(t))
+                m.addAction(f"Behaviors of {t}…", lambda: a.edit_behaviors(t))
+        m.addSeparator()
+        m.addAction("Layout properties", lambda: self.props.show_target(v.layout))
+        m.exec(global_pos)
 
     # ---- preview / debug / export ----
     def _preview_layout_name(self, first_layout: bool) -> str | None:
