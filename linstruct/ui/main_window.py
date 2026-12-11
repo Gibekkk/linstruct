@@ -744,6 +744,21 @@ class MainWindow(QMainWindow):
                 self.open_sheet(es)
 
 
+OWN_CLIPBOARD_TYPES = ("application/x-linstruct-events", "application/x-linstruct-instances")
+
+
+def release_clipboard() -> None:
+    """Drop Linstruct's own data from the clipboard before Qt shuts down; otherwise the clipboard
+    still owns it while Python tears Qt down, which crashes. (Other apps can't paste it anyway.)"""
+    app = QApplication.instance()
+    if app is None:
+        return
+    cb = app.clipboard()
+    md = cb.mimeData()
+    if md is not None and any(md.hasFormat(t) for t in OWN_CLIPBOARD_TYPES):
+        cb.clear()
+
+
 def main(argv: list[str]) -> int:
     app = QApplication(argv)
     app.setApplicationName(APP)
@@ -759,6 +774,7 @@ def main(argv: list[str]) -> int:
     w.show()
     if len(argv) > 1 and os.path.exists(argv[1]):
         w.open_path(argv[1])
+    app.aboutToQuit.connect(release_clipboard)
     return app.exec()
 
 

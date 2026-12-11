@@ -38,6 +38,11 @@ class Gui(unittest.TestCase):
             make_fixture.build(FIXTURE)
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setOrganizationName("LinstructTest")   # keep real settings untouched
+
+    @classmethod
+    def tearDownClass(cls):
+        from linstruct.ui.main_window import release_clipboard
+        release_clipboard()
         cls.app.setApplicationName("LinstructTest")
 
     def setUp(self):
