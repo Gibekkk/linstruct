@@ -4,7 +4,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
 
 from ..model.c2 import Instance, Layout, ObjectType, fmt_num
@@ -64,7 +64,9 @@ class PropertiesView(QTreeWidget):
         f = it.font(0)
         f.setBold(True)
         it.setFont(0, f)
-        it.setBackground(0, QBrush(QColor(225, 228, 235)))
+        # theme-aware (works in light and dark themes)
+        it.setBackground(0, self.palette().brush(QPalette.Button))
+        it.setForeground(0, self.palette().brush(QPalette.ButtonText))
         self.addTopLevelItem(it)
         return it
 
@@ -75,7 +77,7 @@ class PropertiesView(QTreeWidget):
             it.setFlags(it.flags() | Qt.ItemIsEditable)
             it.setData(1, ROLE, edit)
         else:
-            it.setForeground(1, QBrush(QColor(110, 110, 110)))
+            it.setForeground(1, self.palette().brush(QPalette.Disabled, QPalette.Text))
         group.addChild(it)
         return it
 

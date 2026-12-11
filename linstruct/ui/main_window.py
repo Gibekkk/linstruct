@@ -7,11 +7,11 @@ from pathlib import Path
 
 import shiboken6
 
-from PySide6.QtCore import QMimeData, QSettings, Qt
+from PySide6.QtCore import QMimeData, QRectF, QSettings, QSize, Qt
 from PySide6.QtGui import QAction, QIcon, QImage, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel,
-                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-                               QTabWidget, QTreeWidget, QTreeWidgetItem, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFileDialog, QLabel,
+                               QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu,
+                               QMessageBox, QTabWidget, QTreeWidget, QTreeWidgetItem, QWidget)
 
 from ..model.aces import Catalog
 from ..model.c2 import EventSheet, Family, Layout, ObjectType, TreeFolder
@@ -20,9 +20,12 @@ from .context import Context
 from .event_view import EventSheetView
 from .layout_view import OBJTYPE_MIME, LayoutView
 from .properties import PropertiesView
+from .ribbon import Ribbon, icon
+from . import icons
 
 ROLE = Qt.UserRole
 APP = "Linstruct"
+WIN_STATE_VERSION = 2   # bump when the default dock layout changes
 
 
 def guess_c2_install() -> str:
@@ -104,6 +107,60 @@ class ProjectTree(QTreeWidget):
             self.win.props.show_target(obj)
 
 
+def type_icon(ot: ObjectType, size: int = 32) -> QIcon:
+    img = ot.preview_image()
+    if img:
+        q = QImage.fromData(img)
+        if not q.isNull():
+            return QIcon(QPixmap.fromImage(q.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+    return QIcon()
+
+
+class ObjectsBar(QListWidget):
+    """All object types with thumbnails; drag one into a layout to add it."""
+
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win = win
+        self.setViewMode(QListView.IconMode)
+        self.setIconSize(QSize(40, 40))
+        self.setGridSize(QSize(84, 70))
+        self.setResizeMode(QListView.Adjust)
+        self.setMovement(QListView.Static)
+        self.setWordWrap(True)
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragOnly)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.itemDoubleClicked.connect(self._select_instances)
+        self.currentItemChanged.connect(lambda it, _p: it and self.win.props.show_target(it.data(ROLE)))
+
+    def rebuild(self) -> None:
+        self.clear()
+        c2 = self.win.ctx.c2
+        if c2 is None:
+            return
+        for ot in sorted(c2.object_types(), key=lambda o: o.name.lower()):
+            it = QListWidgetItem(type_icon(ot, 40), ot.name)
+            it.setToolTip(f"{ot.name} ({ot.plugin})")
+            it.setData(ROLE, ot)
+            self.addItem(it)
+
+    def mimeData(self, items) -> QMimeData:
+        md = QMimeData()
+        if items:
+            md.setData(OBJTYPE_MIME, items[0].data(ROLE).name.encode())
+        return md
+
+    def _select_instances(self, it: QListWidgetItem) -> None:
+        v = self.win.current_layout_view()
+        if v is None:
+            return
+        v.scene_.clearSelection()
+        for item in v.items_by_uid.values():
+            if item.inst.type == it.data(ROLE).name and item.isVisible():
+                item.setSelected(True)
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -111,82 +168,210 @@ class MainWindow(QMainWindow):
         self.settings = QSettings(APP, APP)
         self.ctx.c2_install = self.settings.value("c2_install", "") or guess_c2_install()
         self.catalog = Catalog.load(self.ctx.c2_install) if self.ctx.c2_install else Catalog()
+        icons.set_catalog(self.catalog)
         self.resize(1400, 860)
 
         self.tabs = QTabWidget()
         self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
         self.tabs.setDocumentMode(True)
         self.tabs.tabCloseRequested.connect(self._close_tab)
-        empty = QLabel("Open a Construct 2 project (.capx or .caproj) with File ▸ Open.")
+        empty = QLabel("Open a Construct 2 project (.capx or .caproj) from the File menu.")
         empty.setAlignment(Qt.AlignCenter)
         self.setCentralWidget(self.tabs)
         self.tabs.addTab(empty, "Start")
 
         self.tree = ProjectTree(self)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._tree_menu)
         self.props = PropertiesView(self.ctx)
         self.layers = QListWidget()
         self.layers.itemChanged.connect(self._layer_toggled)
         self.layers.currentItemChanged.connect(self._layer_selected)
         self.layers.setContextMenuPolicy(Qt.CustomContextMenu)
         self.layers.customContextMenuRequested.connect(self._layer_menu)
-        self.layers.setToolTip("Tick: show in editor (not saved).  Right-click: lock/unlock.")
-        for widget, title, area in ((self.tree, "Project", Qt.LeftDockWidgetArea),
-                                    (self.props, "Properties", Qt.RightDockWidgetArea),
-                                    (self.layers, "Layers", Qt.RightDockWidgetArea)):
+        self.layers.setToolTip("Tick: show in editor (not saved).  Click: make active.  Right-click: lock/unlock.")
+        self.objects = ObjectsBar(self)
+
+        # Construct 2 arrangement: Properties left; Projects right; Layers/Objects below it
+        self.docks: dict[str, QDockWidget] = {}
+        for widget, title in ((self.props, "Properties"), (self.tree, "Projects"),
+                              (self.layers, "Layers"), (self.objects, "Objects")):
             d = QDockWidget(title, self)
             d.setObjectName(title)
             d.setWidget(widget)
-            self.addDockWidget(area, d)
+            d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
+                          | QDockWidget.DockWidgetClosable)
+            self.docks[title] = d
+        self._default_docks()
 
         self.tabs.currentChanged.connect(self._tab_changed)
-        self._menus()
+        self._build_ribbon()
+        self._build_status()
         self.ctx.project_loaded.connect(self._loaded)
         self.ctx.undo.cleanChanged.connect(lambda _c: self._title())
         self.ctx.changed.connect(self._structure_changed)
         self._title()
+        st = self.settings.value("win_state")
+        if st is not None and self.settings.value("win_state_version", 0, int) == WIN_STATE_VERSION:
+            self.restoreState(st)
+        geo = self.settings.value("win_geometry")
+        if geo is not None:
+            self.restoreGeometry(geo)
         self.statusBar().showMessage(
             f"Construct 2 install: {self.ctx.c2_install}" if self.catalog else
-            "No Construct 2 install found: events show raw parameters (Settings ▸ Construct 2 folder)")
+            "No Construct 2 install found: plugin events show raw parameters (File ▸ Construct 2 folder)", 8000)
 
-    # ---- menus ----
-    def _menus(self) -> None:
-        mb = self.menuBar()
-        f = mb.addMenu("&File")
-        self._act(f, "&Open…", self.open_dialog, QKeySequence.Open)
+    def _default_docks(self) -> None:
+        d = self.docks
+        for w in d.values():
+            self.removeDockWidget(w)
+        self.addDockWidget(Qt.LeftDockWidgetArea, d["Properties"])
+        self.addDockWidget(Qt.RightDockWidgetArea, d["Projects"])
+        self.addDockWidget(Qt.RightDockWidgetArea, d["Layers"])
+        self.splitDockWidget(d["Projects"], d["Layers"], Qt.Vertical)
+        self.tabifyDockWidget(d["Layers"], d["Objects"])
+        d["Layers"].raise_()
+        for w in d.values():
+            w.show()
+        self.resizeDocks([d["Properties"], d["Projects"]], [300, 280], Qt.Horizontal)
+        self.resizeDocks([d["Projects"], d["Layers"]], [420, 260], Qt.Vertical)
+
+    def _build_status(self) -> None:
+        sb = self.statusBar()
+        self.st_layer = QLabel()
+        self.st_mouse = QLabel()
+        self.st_zoom = QLabel()
+        for w in (self.st_layer, self.st_mouse, self.st_zoom):
+            w.setMinimumWidth(110)
+            sb.addPermanentWidget(w)
+
+    def _on_mouse(self, x: float, y: float) -> None:
+        self.st_mouse.setText(f"Mouse: {x:.0f}, {y:.0f}")
+
+    def _on_zoom(self, z: float) -> None:
+        self.st_zoom.setText(f"Zoom: {z * 100:.0f}%")
+
+    # ---- ribbon ----
+    def _a(self, text: str, fn, shortcut=None, icon_name: str | None = None, checkable=False, tip=None) -> QAction:
+        a = QAction(text, self)
+        if icon_name:
+            a.setIcon(icon(icon_name, self))
+        if shortcut:
+            a.setShortcut(QKeySequence(shortcut))
+            a.setShortcutContext(Qt.WindowShortcut)
+        a.setCheckable(checkable)
+        if tip or shortcut:
+            a.setToolTip(f"{tip or text.replace('&', '')}" + (f"  ({QKeySequence(shortcut).toString()})" if shortcut else ""))
+        a.triggered.connect(fn)
+        self.addAction(a)   # shortcuts work wherever focus is
+        return a
+
+    def _build_ribbon(self) -> None:
+        rb = Ribbon(self)
+        self.setMenuWidget(rb)
+        self.ribbon = rb
+        A = self._a
+        # File menu (the blue button)
+        f = rb.file_menu
+        f.addAction(A("&Open…", self.open_dialog, QKeySequence.Open, "document-open"))
         self.recent_menu = f.addMenu("Open &recent")
         self._fill_recent()
-        self._act(f, "&Save", self.save, QKeySequence.Save)
-        self._act(f, "Save &as…", self.save_as, QKeySequence.SaveAs)
+        f.addAction(A("&Save", self.save, QKeySequence.Save, "document-save"))
+        f.addAction(A("Save &as…", self.save_as, QKeySequence.SaveAs, "document-save-as"))
         f.addSeparator()
-        self._act(f, "&Quit", self.close, QKeySequence.Quit)
-        e = mb.addMenu("&Edit")
-        u = self.ctx.undo.createUndoAction(self, "&Undo")
-        u.setShortcut(QKeySequence.Undo)
-        r = self.ctx.undo.createRedoAction(self, "&Redo")
-        r.setShortcut(QKeySequence.Redo)
-        e.addAction(u)
-        e.addAction(r)
-        e.addSeparator()
-        self._act(e, "&Duplicate", lambda: self._layout_do("duplicate_selected"), "Ctrl+D")
-        self._act(e, "De&lete", lambda: self._layout_do("delete_selected"), QKeySequence.Delete)
-        v = mb.addMenu("&View")
-        self._act(v, "Zoom &in", lambda: self._zoom(1.25), "Ctrl+=")
-        self._act(v, "Zoom &out", lambda: self._zoom(0.8), "Ctrl+-")
-        self._act(v, "Zoom to &fit", self._fit, "Ctrl+0")
-        v.addSeparator()
-        self.snap_act = self._act(v, "&Snap to grid", lambda on: self._view_set("set_snap", on))
-        self.snap_act.setCheckable(True)
-        self.grid_act = self._act(v, "Show &grid", lambda on: self._view_set("set_show_grid", on))
-        self.grid_act.setCheckable(True)
-        v.addSeparator()
-        self._act(v, "Open layout's &event sheet", self._open_layout_sheet, "Ctrl+E")
-        s = mb.addMenu("&Settings")
-        self._act(s, "Construct 2 &folder…", self.pick_install)
-        h = mb.addMenu("&Help")
-        self._act(h, "&About", lambda: QMessageBox.about(self, APP,
+        export = A("&Export project…", self.export_project, None, "document-export")
+        f.addAction(export)
+        f.addSeparator()
+        f.addAction(A("Construct 2 &folder…", self.pick_install, None, "configure"))
+        f.addAction(A("&About Linstruct", self._about, None, "help-about"))
+        f.addSeparator()
+        f.addAction(A("E&xit", self.close, QKeySequence.Quit))
+
+        undo = self.ctx.undo.createUndoAction(self, "Undo")
+        undo.setShortcut(QKeySequence.Undo)
+        undo.setIcon(icon("edit-undo", self))
+        redo = self.ctx.undo.createRedoAction(self, "Redo")
+        redo.setShortcuts([QKeySequence.Redo, QKeySequence("Ctrl+Y")])
+        redo.setIcon(icon("edit-redo", self))
+        self.addAction(undo)
+        self.addAction(redo)
+        self.undo_act, self.redo_act = undo, redo
+
+        # Home
+        home = rb.page("Home")
+        g = home.group("Clipboard")
+        g.big(A("Paste", lambda: self._doc_do("paste"), QKeySequence.Paste, "edit-paste"))
+        g.small(A("Cut", lambda: self._doc_do("cut"), QKeySequence.Cut, "edit-cut"))
+        g.small(A("Copy", lambda: self._doc_do("copy"), QKeySequence.Copy, "edit-copy"))
+        g.small(A("Delete", lambda: self._doc_do("delete_selected"), QKeySequence.Delete, "edit-delete"))
+        g = home.group("History")
+        g.small(undo)
+        g.small(redo)
+        g = home.group("Preview")
+        self.run_act = A("Run layout", lambda: self.preview(debug=False), "F5", "media-playback-start",
+                         tip="Preview the current layout in your browser")
+        self.debug_act = A("Debug layout", lambda: self.preview(debug=True), "Ctrl+F5", "debug-run",
+                           tip="Preview with the debugger")
+        g.big(self.run_act)
+        g.big(self.debug_act)
+        g.small(A("Run project", lambda: self.preview(debug=False, first_layout=True), "Shift+F5",
+                  "media-playback-start", tip="Preview from the first layout"))
+        g = home.group("Project")
+        g.big(A("Save", self.save, None, "document-save"))
+        g.big(export)
+
+        # View
+        view = rb.page("View")
+        g = view.group("Bars")
+        for name in ("Properties", "Projects", "Layers", "Objects"):
+            act = self.docks[name].toggleViewAction()
+            g.small(act)
+        g.small(A("Reset bars", self._default_docks, None, "view-restore"))
+        g = view.group("Zoom")
+        g.big(A("Zoom in", lambda: self._zoom(1.25), "Ctrl+=", "zoom-in"))
+        g.big(A("Zoom out", lambda: self._zoom(0.8), "Ctrl+-", "zoom-out"))
+        g.small(A("100%", lambda: self._zoom_to(1.0), "Ctrl+1", "zoom-original"))
+        g.small(A("Fit layout", self._fit, "Ctrl+0", "zoom-fit-best"))
+        g = view.group("Grid")
+        self.snap_act = A("Snap to grid", lambda on: self._view_set("set_snap", on), None, "view-grid", True)
+        self.grid_act = A("Show grid", lambda on: self._view_set("set_show_grid", on), None, "view-grid", True)
+        g.small(self.snap_act)
+        g.small(self.grid_act)
+        g = view.group("Go to")
+        g.big(A("Event sheet", self._open_layout_sheet, "Ctrl+E", "text-x-script",
+                tip="Open the current layout's event sheet"))
+
+        # Events
+        ev = rb.page("Events")
+        g = ev.group("Add")
+        g.big(A("Add event", lambda: self._doc_do("add_event"), None, "list-add", tip="Add event (E in the event sheet)"))
+        g.small(A("Sub-event", lambda: self._doc_do("add_sub_event"), None, None, tip="S in the event sheet"))
+        g.small(A("Condition", lambda: self._doc_do("add_condition"), None, None, tip="C in the event sheet"))
+        g.small(A("Action", lambda: self._doc_do("add_action"), None, None, tip="A in the event sheet"))
+        g.small(A("Comment", lambda: self._doc_do("add_comment"), None, None, tip="Q in the event sheet"))
+        g.small(A("Group", lambda: self._doc_do("add_group"), None, None, tip="G in the event sheet"))
+        g.small(A("Variable", lambda: self._doc_do("add_variable"), None, None, tip="V in the event sheet"))
+        g = ev.group("Edit")
+        g.small(A("Toggle disabled", lambda: self._doc_do("toggle_disabled"), None, None, tip="D in the event sheet"))
+        g.small(A("Invert condition", lambda: self._doc_do("invert_selected"), None, None, tip="I in the event sheet"))
+        g.small(A("Toggle 'Or' block", lambda: self._doc_do("toggle_or"), None, None, tip="Y in the event sheet"))
+        g = ev.group("View")
+        g.small(A("Collapse all", lambda: self._doc_do("collapse_all")))
+        g.small(A("Expand all", lambda: self._doc_do("expand_all")))
+        rb.tabs.setCurrentIndex(0)
+
+    def _about(self) -> None:
+        QMessageBox.about(self, APP,
             "<b>Linstruct</b><br>A native Linux editor for Construct 2 projects (.capx / .caproj).<br>"
-            "Independent project; not affiliated with Scirra. Construct 2's own plugins/runtime are "
-            "read from your installed copy."))
+            "Independent project; not affiliated with Scirra. Construct 2's own plugins and runtime are "
+            "read from your installed copy.")
+
+    def _doc_do(self, name: str) -> None:
+        w = self.tabs.currentWidget()
+        fn = getattr(w, name, None)
+        if callable(fn):
+            fn()
 
     def _act(self, menu, text, fn, shortcut=None) -> QAction:
         a = QAction(text, self)
@@ -227,6 +412,7 @@ class MainWindow(QMainWindow):
 
     def _loaded(self) -> None:
         self.tree.rebuild()
+        self.objects.rebuild()
         self.props.show_target("project")
         self._title()
         layouts = self.ctx.c2.layouts()
@@ -277,6 +463,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e) -> None:
         if self._maybe_save():
+            self.settings.setValue("win_state", self.saveState())
+            self.settings.setValue("win_state_version", WIN_STATE_VERSION)
+            self.settings.setValue("win_geometry", self.saveGeometry())
             e.accept()
         else:
             e.ignore()
@@ -301,6 +490,7 @@ class MainWindow(QMainWindow):
             return
         self.settings.setValue("c2_install", d)
         self.ctx.c2_install, self.catalog = d, cat
+        icons.set_catalog(cat)
         for i in range(self.tabs.count()):
             w = self.tabs.widget(i)
             if isinstance(w, EventSheetView):
@@ -325,7 +515,9 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(self, "Open layout", f"Could not open {lay.rel}: {e}")
                 return
             v.selection_changed.connect(self.props.show_target)
-            i = self.tabs.addTab(v, f"{lay.name}")
+            v.mouse_moved.connect(self._on_mouse)
+            v.zoom_changed.connect(self._on_zoom)
+            i = self.tabs.addTab(v, icon("view-preview", self), f"{lay.name}")
         self.tabs.setCurrentIndex(i)
 
     def open_sheet(self, es: EventSheet) -> None:
@@ -336,7 +528,8 @@ class MainWindow(QMainWindow):
             except Exception as e:
                 QMessageBox.critical(self, "Open event sheet", f"Could not open {es.rel}: {e}")
                 return
-            i = self.tabs.addTab(v, f"{es.name} (events)")
+            i = self.tabs.addTab(v, icon("text-x-script", self), f"{es.name}")
+            self.tabs.setTabToolTip(i, f"Event sheet: {es.name}")
         self.tabs.setCurrentIndex(i)
 
     def _close_tab(self, i: int) -> None:
@@ -363,6 +556,13 @@ class MainWindow(QMainWindow):
             act.blockSignals(False)
         if v is not None:
             self.props.show_target(v.layout)
+            self._on_zoom(v.zoom())
+            self.st_layer.setText(f"Active layer: {v.current_layer or '-'}")
+        else:
+            self.st_zoom.setText("")
+            self.st_mouse.setText("")
+            self.st_layer.setText("")
+        self.run_act.setText("Run layout" if v is not None else "Run project")
 
     def _fill_layers(self) -> None:
         self.layers.blockSignals(True)
@@ -405,6 +605,7 @@ class MainWindow(QMainWindow):
         v = self.current_layout_view()
         if v is not None and it is not None:
             v.current_layer = it.data(ROLE)
+            self.st_layer.setText(f"Active layer: {v.current_layer}")
 
     def _structure_changed(self, rel: str) -> None:
         if self.ctx.proj is not None and rel == self.ctx.proj.caproj_name:
@@ -419,14 +620,103 @@ class MainWindow(QMainWindow):
     def _zoom(self, f: float) -> None:
         v = self.current_layout_view()
         if v is not None:
-            v.scale(f, f)
+            v.set_zoom(v.zoom() * f)
+
+    def _zoom_to(self, z: float) -> None:
+        v = self.current_layout_view()
+        if v is not None:
+            v.set_zoom(z)
 
     def _fit(self) -> None:
         v = self.current_layout_view()
         if v is not None:
             w, h = v.layout.size
-            from PySide6.QtCore import QRectF
             v.fitInView(QRectF(0, 0, w, h), Qt.KeepAspectRatio)
+            v.zoom_changed.emit(v.zoom())
+
+    def _tree_menu(self, pos) -> None:
+        it = self.tree.itemAt(pos)
+        if it is None:
+            return
+        obj = it.data(0, ROLE)
+        m = QMenu(self)
+        if isinstance(obj, Layout):
+            m.addAction("Open layout", lambda: self.open_layout(obj))
+            if obj.event_sheet:
+                es = self.ctx.c2.event_sheet(obj.event_sheet)
+                if es is not None:
+                    m.addAction("Open event sheet", lambda: self.open_sheet(es))
+            m.addAction("Run this layout", lambda: (self.open_layout(obj), self.preview(debug=False)))
+        elif isinstance(obj, EventSheet):
+            m.addAction("Open event sheet", lambda: self.open_sheet(obj))
+        elif isinstance(obj, ObjectType):
+            m.addAction("Properties", lambda: self.props.show_target(obj))
+        elif obj == "project":
+            m.addAction("Project properties", lambda: self.props.show_target("project"))
+        if not m.isEmpty():
+            m.exec(self.tree.viewport().mapToGlobal(pos))
+
+    # ---- preview / debug / export ----
+    def _preview_layout_name(self, first_layout: bool) -> str | None:
+        if first_layout:
+            return None
+        w = self.tabs.currentWidget()
+        if isinstance(w, LayoutView):
+            return w.layout.name
+        if isinstance(w, EventSheetView):   # the layout using this sheet, like C2
+            for lay in self.ctx.c2.layouts():
+                if lay.event_sheet == w.sheet.name:
+                    return lay.name
+        return None
+
+    def preview(self, debug: bool = False, first_layout: bool = False) -> None:
+        if self.ctx.proj is None:
+            return
+        try:
+            from ..build.preview import PreviewServer
+        except ImportError as e:
+            QMessageBox.information(self, "Preview", f"Preview is not available: {e}")
+            return
+        if not self.ctx.c2_install:
+            QMessageBox.warning(self, "Preview", "Preview needs Construct 2's HTML5 runtime. "
+                                "Set your Construct 2 folder in File ▸ Construct 2 folder.")
+            return
+        try:
+            if getattr(self, "_preview", None) is None:
+                self._preview = PreviewServer()
+            url = self._preview.publish(self.ctx.proj, self.ctx.c2_install,
+                                        self._preview_layout_name(first_layout), debug)
+        except Exception as e:
+            QMessageBox.critical(self, "Preview failed", str(e))
+            return
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        QDesktopServices.openUrl(QUrl(url))
+        self.statusBar().showMessage(f"Preview running at {url}", 8000)
+
+    def export_project(self) -> None:
+        if self.ctx.proj is None:
+            return
+        try:
+            from ..build.export import export_html5
+        except ImportError as e:
+            QMessageBox.information(self, "Export", f"Export is not available: {e}")
+            return
+        if not self.ctx.c2_install:
+            QMessageBox.warning(self, "Export", "Export needs Construct 2's HTML5 runtime. "
+                                "Set your Construct 2 folder in File ▸ Construct 2 folder.")
+            return
+        start = self.settings.value("export_dir", str(Path(self.ctx.proj.path).parent))
+        d = QFileDialog.getExistingDirectory(self, "Export HTML5 website to folder", start)
+        if not d:
+            return
+        self.settings.setValue("export_dir", d)
+        try:
+            n = export_html5(self.ctx.proj, self.ctx.c2_install, d)
+        except Exception as e:
+            QMessageBox.critical(self, "Export failed", str(e))
+            return
+        QMessageBox.information(self, "Export", f"Exported {n} files to\n{d}\n\nOpen index.html through a web server to play.")
 
     def _open_layout_sheet(self) -> None:
         v = self.current_layout_view()
@@ -442,6 +732,9 @@ def main(argv: list[str]) -> int:
     app.setOrganizationName(APP)
     # ties windows to linstruct.desktop (Wayland app id / taskbar icon)
     app.setDesktopFileName("linstruct")
+    if QSettings(APP, APP).value("theme", "dark") == "dark":
+        from .theme import apply_dark
+        apply_dark(app)
     bundled = Path(__file__).resolve().parent.parent / "resources" / "linstruct.svg"
     app.setWindowIcon(QIcon.fromTheme("linstruct", QIcon(str(bundled))))
     w = MainWindow()

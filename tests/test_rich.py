@@ -131,15 +131,7 @@ class RichGui(unittest.TestCase):
         self.w.open_sheet(es)
         self.pump()
         v = self.w.tabs.currentWidget()
-        texts = []
-
-        def walk(it):
-            texts.append(it.text(0) + " | " + it.text(1))
-            for i in range(it.childCount()):
-                walk(it.child(i))
-        for i in range(v.topLevelItemCount()):
-            walk(v.topLevelItem(i))
-        j = "\n".join(texts)
+        j = v.dump()
         self.assertIn("Global number Score = 0", j)
         self.assertIn('Constant text TITLE = "Level & more"', j)
         self.assertIn("Include event sheet", j)
@@ -147,7 +139,7 @@ class RichGui(unittest.TestCase):
         self.assertIn("Local number speed = 10", j)
         self.assertIn("— or —", j)
         self.assertIn("✗", j)                       # inverted condition
-        self.assertIn("Player: Platform", j)        # behavior action
+        self.assertIn("Player  Platform", j)        # behavior action
         self.assertIn("日本語 <ok>", j)
         shots = os.environ.get("LINSTRUCT_SHOTS")
         if shots:

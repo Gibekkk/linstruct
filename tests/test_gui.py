@@ -183,76 +183,99 @@ class Gui(unittest.TestCase):
 
     def test_event_sheet_shows_everything(self):
         v = self._sheet("Button Functions")
-        texts = []
-
-        def walk(it):
-            texts.append(it.text(0) + " | " + it.text(1))
-            for i in range(it.childCount()):
-                walk(it.child(i))
-        for i in range(v.topLevelItemCount()):
-            walk(v.topLevelItem(i))
-        joined = "\n".join(texts)
+        joined = v.dump()
         self.assertIn("Button behaviour shared by every page", joined)
-        self.assertIn("On function", joined)
+        self.assertTrue("On function" in joined or "On \"button\"" in joined, joined)
         self.assertIn("Go to Menu Page", joined)       # sub-event (System template)
         self.assertIn("Set animation", joined)
 
-    def test_event_edit_dialog_roundtrip(self):
-        from unittest import mock
-        from linstruct.ui import event_view as ev
+    def _accept_wizard(self, fn):
+        """Run fn while auto-accepting the parameter page of any AceWizard it opens."""
+        from linstruct.ui import ace_dialogs as ad
+
+        def tick():
+            for w in QApplication.topLevelWidgets():
+                if isinstance(w, ad.AceWizard) and w.isVisible():
+                    w._next()
+                    return
+            QTimer.singleShot(10, tick)
+        QTimer.singleShot(0, tick)
+        fn()
+
+    def test_edit_action_params_roundtrip(self):
+        from linstruct.ui import ace_dialogs as ad
         v = self._sheet("Menu Page")
-        block_item = [v.topLevelItem(i) for i in range(v.topLevelItemCount())
-                      if v.topLevelItem(i).data(0, ev.ROLE)[0].tag == "event-block"][0]
-        el, parent = block_item.data(0, ev.ROLE)
-        d = ev.EventDialog(v, v.idx, el)
-        d.lists["condition"].setCurrentRow(0)
-        with mock.patch.object(ev.QMessageBox, "information") as info:
-            d._invert()                      # "On object clicked" is a trigger: refused
-        info.assert_called_once()
-        self.assertIsNone(d._container("condition").find("condition").get("inverted"))
-        p = ev.ParamDialog(d, v.idx, d._container("action").find("action"))
-        p.editors[0][1].setText('"other"')
-        p.apply()
-        self.w.ctx.undo.push(ev.ReplaceElement(self.w.ctx, v.rel, parent, el, d.block, "Edit event"))
-        self.pump()
         sheet = self.w.ctx.c2.event_sheet("Menu Page").el
+        act = sheet.find(".//action")
+        d = ad.AceWizard(v, v.idx, "action", el=act)
+        self.assertEqual(d.stack.currentIndex(), 2)          # straight to the parameters
+        w = d.params.editors[0][1]
+        (w.setCurrentText if hasattr(w, "setCurrentText") else w.setText)('"other"')
+        d._next()
+        self.assertIsNotNone(d.result_el)
+        v.push(__import__("linstruct.ui.event_view", fromlist=["x"]).ReplaceElement(
+            self.w.ctx, v.rel, v.parent_of[act], act, d.result_el, "Edit action"))
+        self.pump()
         self.assertEqual(sheet.find(".//action/param").text, '"other"')
         self.w.ctx.undo.undo()
         self.pump()
-        sheet = self.w.ctx.c2.event_sheet("Menu Page").el
         self.assertNotEqual(sheet.find(".//action/param").text, '"other"')
 
-    def test_invert_normal_condition(self):
-        from linstruct.ui import event_view as ev
-        v = self._sheet("Button Functions")
-        el = [b for b in v.sheet.el.iter("event-block")
-              if b.find(".//condition[@name='Cursor is over object']") is not None][0]
-        d = ev.EventDialog(v, v.idx, el)
-        names = [c.get("name") for c in d._container("condition")]
-        d.lists["condition"].setCurrentRow(names.index("Cursor is over object"))
-        d._invert()
-        self.assertEqual(d._container("condition")[names.index("Cursor is over object")].get("inverted"), "1")
-
-    def test_add_condition_from_project_examples(self):
+    def test_trigger_invert_refused(self):
+        from unittest import mock
         from linstruct.ui import event_view as ev
         v = self._sheet("Menu Page")
-        picker = ev.AcePicker(v, v.idx, "condition")
-        # select "Mouse" in the object list
-        for i in range(picker.objs.count()):
-            if picker.objs.item(i).data(ev.ROLE) == ("Mouse", ""):
-                picker.objs.setCurrentRow(i)
-        names = [picker.aces.item(i).text() for i in range(picker.aces.count())]
-        self.assertTrue(any("On object clicked" in n for n in names), names)
-        # accept the parameter dialog automatically
-        QTimer.singleShot(0, lambda: [w.accept() for w in QApplication.topLevelWidgets()
-                                      if isinstance(w, ev.ParamDialog) and w.isVisible()])
-        picker._pick([picker.aces.item(i) for i in range(picker.aces.count())
-                      if "On object clicked" in picker.aces.item(i).text()][0])
-        self.assertIsNotNone(picker.result_el)
-        r = picker.result_el
+        cond = v.sheet.el.find(".//condition[@name='On object clicked']")
+        v._select([cond])
+        with mock.patch.object(ev.QMessageBox, "information") as info:
+            v.invert_selected()
+        info.assert_called_once()
+        self.assertIsNone(cond.get("inverted"))
+
+    def test_invert_normal_condition(self):
+        v = self._sheet("Button Functions")
+        cond = v.sheet.el.find(".//condition[@name='Cursor is over object']")
+        v._select([cond])
+        v.invert_selected()
+        self.pump()
+        self.assertEqual(cond.get("inverted"), "1")
+        self.w.ctx.undo.undo()
+        self.assertIsNone(cond.get("inverted"))
+
+    def test_add_condition_wizard(self):
+        from linstruct.ui import ace_dialogs as ad
+        v = self._sheet("Menu Page")
+        d = ad.AceWizard(v, v.idx, "condition")
+        objs = [d.objs.item(i).data(ad.ROLE) for i in range(d.objs.count())]
+        self.assertEqual(objs[0], "System")
+        self.assertIn("Mouse", objs)
+        d.objs.setCurrentRow(objs.index("Mouse"))
+        d._next()
+        self.assertEqual(d.stack.currentIndex(), 1)
+        items = []
+        for i in range(d.aces.topLevelItemCount()):
+            t = d.aces.topLevelItem(i)
+            items += [t.child(j) for j in range(t.childCount())]
+        clicked = [it for it in items if it.text(0) == "On object clicked"][0]
+        d.aces.setCurrentItem(clicked)
+        d._next()                                   # -> parameters
+        self.assertEqual(d.stack.currentIndex(), 2)
+        d._next()                                   # Done
+        r = d.result_el
         self.assertEqual((r.tag, r.get("id"), r.get("type")), ("condition", "6", "Mouse"))
         self.assertEqual(len(r.findall("param")), 3)
         self.assertEqual(len(r.get("sid")), 15)
+
+    def test_system_and_common_aces_complete(self):
+        from linstruct.ui import ace_dialogs as ad
+        v = self._sheet("Menu Page")
+        sysc = {a.list_name for _, a, _ in v.idx.choices("System", "condition")}
+        self.assertTrue({"Every tick", "Compare variable", "For Each", "Else", "Trigger once while true"} <= sysc)
+        sysa = {a.list_name for _, a, _ in v.idx.choices("System", "action")}
+        self.assertTrue({"Set value", "Wait", "Create object", "Go to layout", "Set group active"} <= sysa)
+        sprite = next(t.name for t in self.w.ctx.c2.object_types() if t.plugin == "Sprite")
+        acts = {a.list_name for _, a, _ in v.idx.choices(sprite, "action")}
+        self.assertTrue({"Set position", "Destroy", "Set opacity", "Move to top"} <= acts, acts)
 
     def test_comment_disable_move_delete(self):
         from linstruct.ui import event_view as ev
@@ -261,15 +284,18 @@ class Gui(unittest.TestCase):
         ctx, rel = self.w.ctx, v.rel
         events = v.sheet.events
         blocks = [e for e in events if e.tag == "event-block"]
-        ctx.undo.push(ev.SetAttr(ctx, rel, blocks[0], "disabled", "1", "Toggle"))
+        v._select([blocks[0]])
+        v.toggle_disabled()
         c = ET.Element("comment")
         c.text = "new note"
         ctx.undo.push(ev.InsertElement(ctx, rel, events, c, 0, "Add comment"))
         self.pump()
         self.assertEqual(blocks[0].get("disabled"), "1")
         self.assertIs(list(v.sheet.events)[0], c)
-        v.setCurrentItem(v._items[blocks[1]])
-        v._move(-1)
+        # drag the second block above the first
+        v._select([blocks[1]])
+        v._drag = {"what": "nodes", "els": [blocks[1]], "target": ("before", blocks[0])}
+        v._finish_drag(Qt.NoModifier)
         self.pump()
         order = [e for e in v.sheet.events if e.tag == "event-block"]
         self.assertIs(order[0], blocks[1])
@@ -278,6 +304,42 @@ class Gui(unittest.TestCase):
         self.pump()
         self.assertEqual([e for e in v.sheet.events if e.tag == "event-block"], blocks)
         self.assertIsNone(blocks[0].get("disabled"))
+
+    def test_drag_into_sub_event_and_copy_rows(self):
+        v = self._sheet("Button Functions")
+        events = v.sheet.events
+        blocks = [e for e in events if e.tag == "event-block"]
+        a, b = blocks[0], blocks[1]
+        v._drag = {"what": "nodes", "els": [b], "target": ("into_el", a, None)}
+        v._finish_drag(Qt.NoModifier)
+        self.pump()
+        self.assertIs(a.find("sub-events")[-1], b)
+        # Ctrl-drag an action into another event = copy with a fresh sid
+        act = a.find("actions/action") if a.find("actions/action") is not None else b.find("actions/action")
+        target = blocks[2] if len(blocks) > 2 else a
+        n_before = len(target.find("actions")) if target.find("actions") is not None else 0
+        v._drag = {"what": "rows", "els": [act], "kind": "action", "target": ("rows", target, 0)}
+        v._finish_drag(Qt.ControlModifier)
+        self.pump()
+        self.assertEqual(len(target.find("actions")), n_before + 1)
+        self.assertNotEqual(target.find("actions")[0].get("sid"), act.get("sid"))
+        while self.w.ctx.undo.canUndo():
+            self.w.ctx.undo.undo()
+        self.pump()
+        self.assertEqual([e for e in events if e.tag == "event-block"], blocks)
+
+    def test_clipboard_events(self):
+        v = self._sheet("Button Functions")
+        events = v.sheet.events
+        n = len(events)
+        blocks = [e for e in events if e.tag == "event-block"]
+        v._select([blocks[0]])
+        v.copy()
+        v.paste()
+        self.pump()
+        self.assertEqual(len(events), n + 1)
+        sids = [e.get("sid") for e in events.iter() if e.get("sid")]
+        self.assertEqual(len(sids), len(set(sids)))   # pasted copy got fresh sids
 
     # ---- saving ----
     def test_save_reopen_only_changed_files(self):

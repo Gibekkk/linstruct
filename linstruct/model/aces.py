@@ -117,10 +117,54 @@ _PARAM_KIND = {
     "AddLayerParam": "layer", "AddLayoutParam": "layout", "AddKeybParam": "key",
     "AddAnimationParam": "animation", "AddAudioFileParam": "audio", "AddVariadicParams": "variadic",
     "AddFileParam": "file", "AddInstanceVarParam": "instancevar", "AddEaseParam": "ease",
+    "AddFunctionNameParam": "string", "AddObjectInstanceVarParam": "objinstvar",
 }
+
+# edittime flag constants (Construct 2 plugin SDK)
+PLUGIN_FLAGS = {"pf_singleglobal": 1, "pf_texture": 2, "pf_position_aces": 4, "pf_size_aces": 8,
+                "pf_angle_aces": 16, "pf_appearance_aces": 32, "pf_tiling": 64, "pf_animations": 128,
+                "pf_zorder_aces": 256, "pf_nosize": 512, "pf_effects": 1024, "pf_predraw": 2048,
+                "pf_deprecated": 4096}
+
+
+def flags_value(raw: str | None) -> int | None:
+    """Integer value of an edittime "flags" expression like "pf_a | pf_b" (None if absent)."""
+    if raw is None:
+        return None
+    raw = raw.strip()
+    if raw.isdigit():
+        return int(raw)
+    v = 0
+    for name in re.findall(r"[A-Za-z_]\w*", raw):
+        v |= PLUGIN_FLAGS.get(name, 0)
+    return v
+
+
+def strip_js_comments(src: str) -> str:
+    """Remove // and /* */ comments (the SDK template has example calls in comments)."""
+    out, i, n = [], 0, len(src)
+    while i < n:
+        c = src[i]
+        if c in "\"'":
+            j = i + 1
+            while j < n and src[j] != c and src[j] != "\n":
+                j += 2 if src[j] == "\\" else 1
+            out.append(src[i:j + 1])
+            i = j + 1
+        elif src.startswith("//", i):
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+        elif src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def parse_edittime(src: str, kind: str) -> Addon:
+    src = strip_js_comments(src)
     st = _settings(src)
     addon = Addon(st.get("id", ""), st.get("name", st.get("id", "")), kind, st)
     params: list[Param] = []

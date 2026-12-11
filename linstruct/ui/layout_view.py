@@ -6,8 +6,8 @@ import xml.etree.ElementTree as ET
 
 import shiboken6
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QPainter, QPen, QPixmap,
+from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QImage, QPainter, QPen, QPixmap,
                            QTransform)
 from PySide6.QtWidgets import (QApplication, QGraphicsItem, QGraphicsScene, QGraphicsView,
                                QMessageBox)
@@ -273,6 +273,10 @@ class LayoutScene(QGraphicsScene):
 
 class LayoutView(QGraphicsView):
     selection_changed = Signal(object)
+    mouse_moved = Signal(float, float)     # layout coordinates under the cursor
+    zoom_changed = Signal(float)           # 1.0 = 100 %
+
+    ZOOM_MIN, ZOOM_MAX = 0.05, 16.0
 
     def __init__(self, ctx: Context, layout: Layout):
         super().__init__()
@@ -287,6 +291,8 @@ class LayoutView(QGraphicsView):
         self.setScene(self.scene_)
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         self.setDragMode(QGraphicsView.RubberBandDrag)
+        self.setMouseTracking(True)          # status bar mouse position
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.setAcceptDrops(True)
         self.scene_.selectionChanged.connect(self._on_sel)
@@ -324,6 +330,8 @@ class LayoutView(QGraphicsView):
     # ---- building ----
     def rebuild(self) -> None:
         sel = {it.inst.uid for it in self.scene_.selectedItems() if isinstance(it, InstanceItem)}
+        if getattr(self, "_select_after_rebuild", None):
+            sel, self._select_after_rebuild = self._select_after_rebuild, None
         self.scene_.blockSignals(True)
         self.scene_.clear()
         self.items_by_uid: dict[int, InstanceItem] = {}
@@ -425,6 +433,63 @@ class LayoutView(QGraphicsView):
             self.ctx.undo.push(InsertElement(self.ctx, self.layout.rel, parent, el, label="Duplicate"))
         self.ctx.undo.endMacro()
 
+    # ---- clipboard (instances as XML; pasting gives new UIDs) ----
+    CLIP_MIME = "application/x-linstruct-instances"
+
+    def copy(self) -> None:
+        sel = self.selected_instances()
+        if not sel:
+            return
+        root = ET.Element("instances")
+        for inst in sel:
+            el = copy.deepcopy(inst.el)
+            root.append(el)
+        md = QMimeData()
+        md.setData(self.CLIP_MIME, ET.tostring(root))
+        md.setText(", ".join(i.type for i in sel))
+        QApplication.clipboard().setMimeData(md)
+
+    def cut(self) -> None:
+        self.copy()
+        self.delete_selected()
+
+    def paste(self) -> None:
+        md = QApplication.clipboard().mimeData()
+        if md is None or not md.hasFormat(self.CLIP_MIME):
+            return
+        try:
+            root = ET.fromstring(bytes(md.data(self.CLIP_MIME)))
+        except ET.ParseError:
+            return
+        els = [e for e in root if self.ctx.c2.object_type(e.get("type", "")) is not None]
+        if not els:
+            return
+        # paste around the mouse if it is over the view, else offset from the originals
+        vp = self.viewport().mapFromGlobal(QCursor.pos())
+        at = self.mapToScene(vp) if self.viewport().rect().contains(vp) else None
+        xs = [float(child_text(e.find("world"), "x", "0")) for e in els if e.find("world") is not None]
+        ys = [float(child_text(e.find("world"), "y", "0")) for e in els if e.find("world") is not None]
+        cx, cy = (sum(xs) / len(xs), sum(ys) / len(ys)) if xs else (0, 0)
+        dx, dy = (at.x() - cx, at.y() - cy) if at is not None else (16, 16)
+        layers = self.layout.layers()
+        target = next((l for l in layers if l.name == self.current_layer), layers[-1] if layers else None)
+        if target is None:
+            return
+        self.ctx.undo.beginMacro("Paste")
+        uid = self.ctx.c2.next_uid()
+        new = []
+        for e in els:
+            e.set("uid", str(uid))
+            new.append(uid)
+            uid += 1
+            w = e.find("world")
+            if w is not None:
+                set_child_text(w, "x", fmt_num(round(float(child_text(w, "x", "0")) + dx, 3)))
+                set_child_text(w, "y", fmt_num(round(float(child_text(w, "y", "0")) + dy, 3)))
+            self.ctx.undo.push(InsertElement(self.ctx, self.layout.rel, target._instances_el(), e, label="Paste"))
+        self.ctx.undo.endMacro()
+        self._select_after_rebuild = set(new)
+
     def _parent_of(self, el: ET.Element) -> ET.Element | None:
         for p in self.layout.el.iter():
             for c in p:
@@ -433,14 +498,93 @@ class LayoutView(QGraphicsView):
         return None
 
     # ---- input ----
-    def wheelEvent(self, e) -> None:
-        if e.modifiers() & Qt.ControlModifier:
-            f = 1.15 if e.angleDelta().y() > 0 else 1 / 1.15
+    # ---- navigation (Construct 2 style) ----
+    # wheel: scroll up/down; Shift+wheel: scroll sideways; Ctrl+wheel: zoom at the
+    # cursor; middle-drag or Space+drag: pan. Touchpads scroll in both directions.
+    def zoom(self) -> float:
+        return self.transform().m11()
+
+    def set_zoom(self, z: float, anchor_view_pos=None) -> None:
+        z = max(self.ZOOM_MIN, min(self.ZOOM_MAX, z))
+        f = z / self.zoom()
+        if abs(f - 1) < 1e-9:
+            return
+        if anchor_view_pos is not None:
+            before = self.mapToScene(anchor_view_pos)
+            self.setTransformationAnchor(QGraphicsView.NoAnchor)
             self.scale(f, f)
+            after = self.mapToScene(anchor_view_pos)
+            d = after - before
+            self.translate(d.x(), d.y())
+            self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         else:
-            super().wheelEvent(e)
+            self.setTransformationAnchor(QGraphicsView.AnchorViewCenter)
+            self.scale(f, f)
+            self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.zoom_changed.emit(self.zoom())
+
+    def wheelEvent(self, e) -> None:
+        ad, pd = e.angleDelta(), e.pixelDelta()
+        if e.modifiers() & Qt.ControlModifier:
+            steps = (ad.y() or ad.x()) / 120.0
+            self.set_zoom(self.zoom() * (1.2 ** steps), e.position().toPoint())
+            e.accept()
+            return
+        dx, dy = (pd.x(), pd.y()) if not pd.isNull() else (ad.x() / 120.0 * 60, ad.y() / 120.0 * 60)
+        if e.modifiers() & Qt.ShiftModifier and not dx:
+            dx, dy = dy, 0
+        hb, vb = self.horizontalScrollBar(), self.verticalScrollBar()
+        hb.setValue(hb.value() - round(dx))
+        vb.setValue(vb.value() - round(dy))
+        e.accept()
+
+    def _start_pan(self, pos) -> None:
+        self._pan_from = pos
+        self.viewport().setCursor(Qt.ClosedHandCursor)
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and getattr(self, "_space", False)):
+            self._start_pan(e.position().toPoint())
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e) -> None:
+        p = e.position().toPoint()
+        sp = self.mapToScene(p)
+        self.mouse_moved.emit(sp.x(), sp.y())
+        if getattr(self, "_pan_from", None) is not None:
+            d = p - self._pan_from
+            self._pan_from = p
+            hb, vb = self.horizontalScrollBar(), self.verticalScrollBar()
+            hb.setValue(hb.value() - d.x())
+            vb.setValue(vb.value() - d.y())
+            e.accept()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if getattr(self, "_pan_from", None) is not None and e.button() in (Qt.MiddleButton, Qt.LeftButton):
+            self._pan_from = None
+            self.viewport().setCursor(Qt.OpenHandCursor if getattr(self, "_space", False) else Qt.ArrowCursor)
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+
+    def keyReleaseEvent(self, e) -> None:
+        if e.key() == Qt.Key_Space and not e.isAutoRepeat():
+            self._space = False
+            if getattr(self, "_pan_from", None) is None:
+                self.viewport().setCursor(Qt.ArrowCursor)
+            return
+        super().keyReleaseEvent(e)
 
     def keyPressEvent(self, e) -> None:
+        if e.key() == Qt.Key_Space:
+            if not e.isAutoRepeat():
+                self._space = True
+                self.viewport().setCursor(Qt.OpenHandCursor)
+            return
         if e.key() == Qt.Key_Delete:
             self.delete_selected()
             return
