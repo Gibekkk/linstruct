@@ -21,7 +21,7 @@ C2 = Path(os.environ.get("LINSTRUCT_C2", ROOT / "c2-reference"))
 HAVE_C2 = (C2 / "exporters" / "html5" / "preview.js").is_file()
 EX8 = C2 / "examples" / "8 direction 1 (simple movement).capx"
 # C2's own preview of the example above (saved from its preview server)
-GOLDEN8 = C2 / "previews" / "gibekkk-c2-3524IH" / "html5" / "data.js"
+GOLDEN8 = C2 / "previews" / "8-direction-1" / "html5" / "data.js"
 
 
 class FakeResolver(E.Resolver):

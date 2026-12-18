@@ -6,7 +6,7 @@ from pathlib import Path
 
 import shiboken6
 
-from PySide6.QtCore import QMimeData, QRectF, QSettings, QSize, Qt
+from PySide6.QtCore import QMimeData, QRectF, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QImage, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QDockWidget, QFileDialog, QLabel,
                                QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu,
@@ -269,7 +269,8 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(geo)
         self.statusBar().showMessage(
             f"Construct 2 install: {self.ctx.c2_install}" if self.catalog else
-            "No Construct 2 install found: plugin events show raw parameters (File ▸ Construct 2 folder)", 8000)
+            "No Construct 2 files found: plugin events show raw parameters "
+            "(File ▸ Import Construct 2 files, or File ▸ Construct 2 folder)", 8000)
 
     def _default_docks(self) -> None:
         d = self.docks
@@ -336,6 +337,8 @@ class MainWindow(QMainWindow):
                       "media-playback-start", tip="Preview from the first layout"))
         f.addSeparator()
         f.addAction(A("&Preferences…", self.preferences, "Ctrl+,", "configure", tip="Theme and folders"))
+        f.addAction(A("&Import Construct 2 files…", self.import_construct2, None, "document-import",
+                      tip="Copy Construct 2's runtime into Linstruct, so it no longer needs your Construct 2 folder"))
         f.addAction(A("Construct 2 &folder…", self.pick_install, None, "folder"))
         f.addAction(A("&About Linstruct", self._about, None, "help-about"))
         f.addSeparator()
@@ -552,6 +555,71 @@ class MainWindow(QMainWindow):
         if d:
             self.set_install(d)
 
+    def import_construct2(self) -> bool:
+        from .c2files import ImportDialog
+        from .. import c2import
+        cur = self.ctx.c2_install
+        suggested = "" if (not cur or Path(cur) == c2import.data_dir()) else cur
+        d = ImportDialog(self, suggested)
+        if not d.exec() or d.meta is None:
+            return False
+        if folders.c2_install_locked():
+            QMessageBox.information(self, APP, "Imported. Your Nix configuration sets the Construct 2 folder "
+                                    "(c2Install), so that folder stays in use.")
+            return True
+        ok = self.set_install(str(c2import.data_dir()))
+        if ok:
+            QMessageBox.information(self, APP, f"Imported {d.meta['files']} files. Linstruct now uses its own "
+                                    "copy and no longer needs your Construct 2 folder.")
+        return ok
+
+    def offer_import(self) -> None:
+        """First launch with a Construct 2 folder found but nothing imported: offer the import once."""
+        from .. import c2import
+        if (c2import.imported_dir() is not None or folders.c2_install_locked() or not self.ctx.c2_install
+                or os.environ.get(c2import.ENV_IMPORT) or self.settings.value("import_offered", "") == "1"):
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Import Construct 2 files?")
+        box.setText(f"Linstruct found Construct 2 in:\n{self.ctx.c2_install}\n\n"
+                    "Copy the files Linstruct needs into Linstruct (about 15 MB), so it keeps working "
+                    "without that folder (and without Wine / Bottles)?")
+        yes = box.addButton("Import", QMessageBox.AcceptRole)
+        box.addButton("Not now", QMessageBox.RejectRole)
+        never = box.addButton("Don't ask again", QMessageBox.DestructiveRole)
+        box.exec()
+        if box.clickedButton() is never:
+            self.settings.setValue("import_offered", "1")
+        elif box.clickedButton() is yes:
+            from .c2files import run_import
+            meta = run_import(self, self.ctx.c2_install)
+            if meta is not None:
+                self.settings.setValue("import_offered", "1")
+                self.set_install(str(c2import.data_dir()))
+
+    def remove_imported_construct2(self) -> None:
+        from .. import c2import
+        if c2import.imported_dir() is None:
+            return
+        if QMessageBox.question(self, APP, f"Delete Linstruct's copy of the Construct 2 files?\n{c2import.data_dir()}") \
+                != QMessageBox.Yes:
+            return
+        was = self.settings.value("c2_install", "") == str(c2import.data_dir())
+        c2import.remove()
+        if was:
+            self.settings.remove("c2_install")
+        self.refresh_install()
+
+    def refresh_install(self) -> None:
+        """Re-resolve the Construct 2 folder (after an import / removal)."""
+        d = folders.c2_install(self.settings)
+        if d and d != self.ctx.c2_install:
+            self.set_install(d, remember=False)
+        elif not d:
+            self.ctx.c2_install, self.catalog = "", Catalog()
+            self.ctx.catalog = self.catalog
+            icons.set_catalog(self.catalog)
+
     def preferences(self) -> None:
         from .preferences import PreferencesDialog
         d = PreferencesDialog(self, self.ctx.c2_install)
@@ -567,12 +635,13 @@ class MainWindow(QMainWindow):
                 w.scene().update() if hasattr(w, "scene") and w.scene() else None
                 w.viewport().update()
 
-    def set_install(self, d: str) -> bool:
+    def set_install(self, d: str, remember: bool = True) -> bool:
         cat = Catalog.load(d)
         if not cat:
             QMessageBox.warning(self, APP, "No exporters/html5/plugins folder found there.")
             return False
-        self.settings.setValue("c2_install", d)
+        if remember:
+            self.settings.setValue("c2_install", d)
         self.ctx.c2_install, self.catalog = d, cat
         self.ctx.catalog = cat
         icons.set_catalog(cat)
@@ -1086,6 +1155,9 @@ def release_clipboard() -> None:
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) > 1 and argv[1] == "--import-construct2":     # no window: linstruct --import-construct2 PATH
+        from .. import c2import
+        return c2import.main(argv[2:])
     app = QApplication(argv)
     app.setApplicationName(APP)
     app.setOrganizationName(APP)
@@ -1095,8 +1167,17 @@ def main(argv: list[str]) -> int:
     apply_theme(app)
     bundled = Path(__file__).resolve().parent.parent / "resources" / "linstruct.svg"
     app.setWindowIcon(QIcon.fromTheme("linstruct", QIcon(str(bundled))))
+    # Nix (programs.linstruct.c2ImportFrom) / $LINSTRUCT_C2_IMPORT: import or refresh before loading
+    from .. import c2import
+    status, msg = c2import.sync_declared()
+    if status == "imported" and not folders.c2_install_locked():
+        QSettings(APP, APP).setValue("c2_install", str(c2import.data_dir()))
     w = MainWindow()
     w.show()
+    if msg:
+        w.statusBar().showMessage(msg, 10000)
+    else:
+        QTimer.singleShot(0, w.offer_import)
     if len(argv) > 1 and os.path.exists(argv[1]):
         w.open_path(argv[1])
     app.aboutToQuit.connect(release_clipboard)

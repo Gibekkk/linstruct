@@ -1,11 +1,22 @@
-"""Where Linstruct looks for things.  Nix users can set folders declaratively (the flake's
-Home Manager module sets these environment variables); a folder that isn't set or doesn't
-exist falls back to the normal behaviour: Preferences, then a guess / the last folder used."""
+"""Where Linstruct looks for things.
+
+Construct 2 folder, first match wins:
+  1. $LINSTRUCT_C2_INSTALL (Nix: programs.linstruct.c2Install), if it is a Construct 2 folder;
+  2. the folder chosen in Preferences (an import also selects its copy here);
+  3. the imported copy in ~/.local/share/linstruct/construct2 (see linstruct.c2import);
+  4. a guess: the usual places Construct 2 ends up on Linux (below).
+Projects folder (where Open project starts): $LINSTRUCT_PROJECTS_DIR, then Preferences, then the
+last folder used, then the home folder.
+
+A folder that is set but doesn't exist is skipped, so Linstruct falls back to the next rule.
+Nothing here is specific to one person's machine: the guesses are generic locations only."""
 from __future__ import annotations
 
 import glob
 import os
 from pathlib import Path
+
+from .. import c2import
 
 ENV_C2 = "LINSTRUCT_C2_INSTALL"
 ENV_PROJECTS = "LINSTRUCT_PROJECTS_DIR"
@@ -21,12 +32,28 @@ def declared(var: str) -> str:
     return v if v and os.path.isdir(v) else ""
 
 
-def guess_c2_install() -> str:
+def guess_candidates() -> list[Path]:
+    """Generic places a Construct 2 install is found on Linux, in the order tried."""
     home = Path.home()
-    cands = [home / "Documents/Projects/Construct/game-archives/Construct 2"]
-    cands += [Path(p) for p in glob.glob(str(home / ".var/app/com.usebottles.bottles/data/bottles/bottles/*/drive_c/Program Files/Construct 2"))]
-    cands += [Path(p) for p in glob.glob(str(home / ".wine*/drive_c/Program Files*/Construct 2"))]
-    for c in cands:
+    pats = [
+        # copied over from Windows into the home folder
+        home / "Construct 2", home / "Applications" / "Construct 2", home / "Games" / "Construct 2",
+        # Wine (default and extra prefixes), Bottles (Flatpak and native), Lutris prefixes
+        home / ".wine*" / "drive_c" / "Program Files*" / "Construct 2",
+        home / ".var/app/com.usebottles.bottles/data/bottles/bottles/*/drive_c/Program Files*/Construct 2",
+        home / ".local/share/bottles/bottles/*/drive_c/Program Files*/Construct 2",
+        home / "Games" / "*" / "drive_c" / "Program Files*" / "Construct 2",
+        # system-wide copies
+        Path("/opt/Construct 2"), Path("/opt/construct2"),
+    ]
+    out = []
+    for p in pats:
+        out += sorted(Path(x) for x in glob.glob(str(p)))
+    return out
+
+
+def guess_c2_install() -> str:
+    for c in guess_candidates():
         if is_c2_install(c):
             return str(c)
     return ""
@@ -36,6 +63,11 @@ def c2_install_locked() -> bool:
     return is_c2_install(declared(ENV_C2))
 
 
+def imported() -> str:
+    d = c2import.imported_dir()
+    return str(d) if d is not None and is_c2_install(d) else ""
+
+
 def c2_install(settings) -> str:
     d = declared(ENV_C2)
     if is_c2_install(d):
@@ -43,7 +75,7 @@ def c2_install(settings) -> str:
     saved = settings.value("c2_install", "") or ""
     if is_c2_install(saved):
         return saved
-    return guess_c2_install()
+    return imported() or guess_c2_install()
 
 
 def projects_dir_locked() -> bool:

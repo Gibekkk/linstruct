@@ -437,6 +437,61 @@ class GuiEdit(unittest.TestCase):
             QSettings("Linstruct", "Linstruct").remove("theme")
             theme.apply_theme(app, theme.DEFAULT)
 
+    @unittest.skipUnless((C2 / "exporters" / "html5" / "preview.js").is_file(), "no Construct 2 install")
+    def test_import_construct2_files(self):
+        from unittest import mock
+        from PySide6.QtWidgets import QMessageBox
+        from linstruct import c2import
+        from linstruct.ui import c2files, folders
+        from linstruct.ui.preferences import PreferencesDialog
+        data = self.tmp / "data"
+        saved = self.w.settings.value("c2_install", "")
+
+        class FakeDialog:                      # the user picks the Construct 2 folder and clicks Import
+            def __init__(self, parent, suggested=""):
+                self.meta = None
+
+            def exec(self):
+                self.meta = c2import.import_from(str(C2))
+                return True
+        try:
+            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}), \
+                    mock.patch.object(c2files, "ImportDialog", FakeDialog), \
+                    mock.patch.object(QMessageBox, "information"), \
+                    mock.patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+                    mock.patch.object(folders, "guess_c2_install", return_value=""):
+                os.environ.pop("LINSTRUCT_C2_INSTALL", None)
+                self.assertTrue(self.w.import_construct2())
+                copy = str(data / "linstruct" / "construct2")
+                self.assertEqual(self.w.ctx.c2_install, copy)
+                self.assertTrue(self.w.catalog)
+                self.assertIn("Imported", c2files.status_text())
+                p = PreferencesDialog(self.w, self.w.ctx.c2_install)
+                self.assertTrue(p.remove_button.isEnabled())
+                p.reject()
+                # removing the copy forgets it; with nothing else found there's no install
+                self.w.remove_imported_construct2()
+                self.assertIsNone(c2import.imported_dir())
+                self.assertEqual(self.w.ctx.c2_install, "")
+                # the first-launch offer: "Don't ask again" is remembered
+                self.w.settings.remove("import_offered")
+                self.w.ctx.c2_install = str(C2)
+                with mock.patch.object(QMessageBox, "exec") as ex, \
+                        mock.patch.object(QMessageBox, "clickedButton",
+                                          new=lambda box: box.buttons()[-1]):
+                    self.w.offer_import()
+                    self.assertEqual(ex.call_count, 1)
+                    self.assertEqual(self.w.settings.value("import_offered"), "1")
+                    self.assertIsNone(c2import.imported_dir())          # declined: nothing copied
+                    self.w.offer_import()
+                    self.assertEqual(ex.call_count, 1)
+        finally:
+            self.w.settings.remove("import_offered")
+            if saved:
+                self.w.settings.setValue("c2_install", saved)
+            else:
+                self.w.settings.remove("c2_install")
+
     def test_declared_folders_fall_back_when_missing(self):
         import os
         import tempfile

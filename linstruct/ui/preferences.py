@@ -36,6 +36,23 @@ class PreferencesDialog(QDialog):
         form.addRow("Construct 2 folder:", self._with_note(self._browse_row(self.c2, "Construct 2 install folder"),
                                                            folders.c2_install_locked(), self.c2))
 
+        # Linstruct's own copy of the Construct 2 files (File ▸ Import Construct 2 files)
+        from .c2files import status_text
+        self.copy_status = QLabel(status_text())
+        self.copy_status.setWordWrap(True)
+        imp, rem = QPushButton("Import…"), QPushButton("Remove copy")
+        imp.clicked.connect(self._import)
+        rem.clicked.connect(self._remove)
+        cw = QWidget()
+        ch = QHBoxLayout(cw)
+        ch.setContentsMargins(0, 0, 0, 0)
+        ch.addWidget(self.copy_status, 1)
+        ch.addWidget(imp)
+        ch.addWidget(rem)
+        self.remove_button = rem
+        rem.setEnabled(self._has_copy())
+        form.addRow("Imported copy:", cw)
+
         self.projects = QLineEdit(folders.declared(folders.ENV_PROJECTS) or self.s.value("projects_dir", "") or "")
         self.projects.setPlaceholderText("Empty: the last folder you opened a project from")
         form.addRow("Projects folder:", self._with_note(self._browse_row(self.projects, "Projects folder"),
@@ -48,6 +65,31 @@ class PreferencesDialog(QDialog):
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self.reject)
         v.addWidget(bb)
+
+    @staticmethod
+    def _has_copy() -> bool:
+        from .. import c2import
+        return c2import.imported_dir() is not None
+
+    def _after_copy_change(self) -> None:
+        from .c2files import status_text
+        self.copy_status.setText(status_text())
+        self.remove_button.setEnabled(self._has_copy())
+        w = self.parent()
+        if w is not None and hasattr(w, "ctx") and not folders.c2_install_locked():
+            self.c2.setText(w.ctx.c2_install)
+
+    def _import(self) -> None:
+        w = self.parent()
+        if w is not None and hasattr(w, "import_construct2"):
+            w.import_construct2()
+        self._after_copy_change()
+
+    def _remove(self) -> None:
+        w = self.parent()
+        if w is not None and hasattr(w, "remove_imported_construct2"):
+            w.remove_imported_construct2()
+        self._after_copy_change()
 
     def _browse_row(self, edit: QLineEdit, title: str) -> QWidget:
         w = QWidget()

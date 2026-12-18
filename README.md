@@ -14,12 +14,13 @@ Construct 2 without conversion.
 > with, or endorsed by Scirra Ltd. "Construct" is a trademark of Scirra Ltd. It
 > contains no Construct 2 code; it only reads and writes the project file
 > format. Plugin definitions, the HTML5 runtime, page templates and texts used
-> for preview and export are read from **your own** Construct 2 installation at
-> run time and are never copied into this repository or redistributed.
+> for preview and export are read from **your own** copy of Construct 2 (or a private
+> import of it on your computer) and are never copied into this repository or
+> redistributed.
 
 ## Status
 
-Early (v0.6), but usable: it has been tested round-tripping real Construct 2
+Early (v0.7), but usable: it has been tested round-tripping real Construct 2
 projects byte for byte, and with a Construct 2 install available it can
 preview, debug and export (HTML5) games using Construct 2's own runtime. Always
 keep backups of your projects (Linstruct also keeps a `.bak` of every file it
@@ -159,24 +160,39 @@ inputs.linstruct.packages.${system}.default
 The package installs a "Linstruct" menu entry. The test suite runs during the
 build.
 
-With Home Manager you can also set Linstruct's folders and theme
-declaratively. Every option is optional (`null` by default); a folder that is
-set but doesn't exist is ignored, and Linstruct falls back to its normal
-behaviour (Preferences, then auto-detection / the last folder used). Options
-set here are shown, but can't be changed, in Preferences.
+#### Home Manager module (optional settings)
+
+The flake also has a Home Manager module, `programs.linstruct`. Every setting
+is optional and `null` by default, and `null` means "do what Linstruct does
+without Nix". A folder that is set but doesn't exist on a machine is ignored in
+the same way, so one configuration works on every machine, with or without
+Construct 2. Settings made here are shown in Preferences but can't be changed
+there.
 
 ```nix
 imports = [ inputs.linstruct.homeManagerModules.default ];
 programs.linstruct = {
-  enable = true;                                  # installs the package
-  c2Install = "/home/me/Construct 2";             # folder containing exporters/
-  projectsDir = "/home/me/Games";                 # where Open project starts
-  theme = "catppuccin-frappe";                    # -macchiato, -mocha, -latte, classic-dark
+  enable = true;                                   # installs Linstruct
+  c2ImportFrom = "/path/to/Construct 2";           # or a .zip of it; see below
+  projectsDir = "/path/to/my/games";               # where Open project starts
+  theme = "catppuccin-frappe";                     # -macchiato, -mocha, -latte, classic-dark
 };
 ```
 
+| Option | What it does | When `null` (or the folder is missing) |
+| --- | --- | --- |
+| `c2ImportFrom` | Imports Construct 2's files from this folder or `.zip` when Linstruct starts, and again whenever the source changes ([why](#construct-2s-files)). | Nothing is imported automatically; the copy you already have is kept. |
+| `c2Install` | Uses this Construct 2 folder directly instead of a copy. It has to stay there, and it overrides everything else. | Preferences, then the imported copy, then the usual places. |
+| `projectsDir` | The folder Open project starts in. | Preferences, then the last folder used, then home. |
+| `theme` | The colour theme. | Preferences (Catppuccin Frappé until you pick one). |
+
+You only need one of `c2ImportFrom` and `c2Install`; `c2ImportFrom` is the
+better choice because Linstruct keeps working after the original folder is
+gone.
+
 Without the module, the same settings are environment variables:
-`LINSTRUCT_C2_INSTALL`, `LINSTRUCT_PROJECTS_DIR` and `LINSTRUCT_THEME`.
+`LINSTRUCT_C2_IMPORT`, `LINSTRUCT_C2_INSTALL`, `LINSTRUCT_PROJECTS_DIR` and
+`LINSTRUCT_THEME`.
 
 ### Any Linux (Python 3.11+)
 
@@ -199,18 +215,53 @@ update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share
 
 (`Exec=linstruct` expects `linstruct` on your PATH, e.g. after `pip install .`.)
 
-### Your Construct 2 folder (recommended)
+### Construct 2's files
 
-Point Linstruct at a Construct 2 installation folder (the one that contains
-`exporters/html5`): **File ▸ Preferences** (or **File ▸ Construct 2 folder**). A Windows install copied
-over, or one inside a Wine/Bottles prefix, both work. Linstruct also looks in
-common places automatically. It is used for plugin icons and conditions/actions,
-condition/action descriptions (`languages/en-US.xml`), and for preview and
-export (the HTML5 runtime, templates, effects and the Closure Compiler).
-Without it, editing still works; plugin conditions/actions are shown by name
-with their raw parameters, and preview/export are unavailable.
+**Why Linstruct needs them.** Construct 2 games run on Scirra's HTML5 runtime
+and its plugins and behaviours. Linstruct uses those same files for:
 
-Minifying or obfuscating an export needs `java` on your PATH.
+- plugin and behaviour icons, and their conditions, actions and expressions
+  (with descriptions from `languages/en-US.xml`);
+- **Run layout / Debug layout** and **Export project** (the runtime, page
+  templates and effects; minify uses the bundled Closure Compiler).
+
+These files belong to Scirra and are covered by Construct 2's licence, so
+Linstruct can't include them. Instead, each user takes them from their own copy
+of Construct 2 (free edition or licensed).
+
+**Without them,** editing projects still works, but plugin conditions and
+actions are shown by name with raw parameters, and Run, Debug and Export are
+unavailable.
+
+**Import them once (recommended).** **File ▸ Import Construct 2 files…** copies
+only the parts Linstruct uses (about 15 MB) into
+`~/.local/share/linstruct/construct2`. After that, the original folder, Wine
+and Bottles are no longer needed. The copy stays on your computer.
+
+- The source can be a Construct 2 folder (the one containing `exporters/`): a
+  Windows install copied over, or one inside a Wine or Bottles prefix. It can
+  also be a `.zip` of that folder, for example a backup from another PC.
+- When Linstruct finds a Construct 2 folder by itself on first launch, it
+  offers the import.
+- **File ▸ Preferences** shows the imported copy and can import again or
+  remove it.
+- From a terminal: `linstruct --import-construct2 "/path/to/Construct 2"`.
+- On Nix, `programs.linstruct.c2ImportFrom` does it declaratively (see above).
+
+**Or use a folder directly:** **File ▸ Construct 2 folder** (or Preferences)
+points Linstruct at an install without copying it.
+
+**Which one Linstruct uses**, first match wins:
+
+1. `c2Install` / `$LINSTRUCT_C2_INSTALL`;
+2. the folder chosen in Preferences (an import selects its copy here);
+3. the imported copy;
+4. the usual places: `~/Construct 2`, Wine and Bottles prefixes, `/opt`.
+
+The status bar says which one is in use when Linstruct starts.
+
+Minifying or obfuscating an export needs `java` on your PATH (the Nix package
+includes it).
 
 ## Not yet supported
 

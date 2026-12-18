@@ -1,3 +1,12 @@
+# Linstruct flake.
+#
+#   packages.<system>.default / .linstruct   the editor (menu entry, icon, .capx/.caproj file types)
+#   homeManagerModules.default / .linstruct  programs.linstruct: optional folders and theme
+#                                            (nix/hm-module.nix, documented there and in the README)
+#   apps.<system>.default                    `nix run github:Gibekkk/linstruct`
+#
+# Nothing here is specific to one user or machine: Construct 2's files are never part of the package
+# (they belong to Scirra); each user imports them from their own copy of Construct 2.
 {
   description = "Linstruct: native Linux editor for Construct 2 projects";
 
@@ -6,13 +15,14 @@
   outputs = { self, nixpkgs }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
+      # build the same outputs for every supported system
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
     in
     {
       packages = forAll (pkgs: rec {
         linstruct = pkgs.python3Packages.buildPythonApplication {
           pname = "linstruct";
-          version = "0.6.0";
+          version = "0.7.0";
           src = ./.;
           pyproject = true;
           build-system = [ pkgs.python3Packages.setuptools ];
@@ -32,6 +42,7 @@
             install -Dm644 linstruct/resources/linstruct.svg $out/share/icons/hicolor/scalable/apps/linstruct.svg
             install -Dm644 data/linstruct-mime.xml $out/share/mime/packages/linstruct.xml
           '';
+          # the test suite runs during the build (Construct 2-dependent tests skip themselves)
           nativeCheckInputs = [ pkgs.python3Packages.pyside6 ];
           checkPhase = ''
             runHook preCheck
@@ -51,7 +62,8 @@
         default = linstruct;
       });
 
-      # programs.linstruct for Home Manager (folders and theme, all optional): see nix/hm-module.nix
+      # programs.linstruct for Home Manager: Construct 2 import, folders and theme, all optional
+      # (null = Linstruct's normal behaviour). See nix/hm-module.nix.
       homeManagerModules.default = import ./nix/hm-module.nix self;
       homeManagerModules.linstruct = self.homeManagerModules.default;
 
