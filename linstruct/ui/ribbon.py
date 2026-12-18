@@ -116,6 +116,10 @@ class RibbonPage(QWidget):
 class Ribbon(QWidget):
     """File button + tab bar + a page of tool groups per tab."""
 
+    def _restyle(self, _name: str = "") -> None:
+        from . import theme
+        self.file_button.setStyleSheet(theme.file_button_style())
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         v = QVBoxLayout(self)
@@ -127,9 +131,11 @@ class Ribbon(QWidget):
         self.file_button.setText("  File  ")
         self.file_button.setPopupMode(QToolButton.InstantPopup)
         self.file_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.file_button.setStyleSheet(
+        from . import theme
+        self.file_button.setStyleSheet(theme.file_button_style() if theme.P else
             "QToolButton { background: #2f6db5; color: white; font-weight: bold; padding: 3px 10px;"
             " border: none; border-radius: 2px; } QToolButton::menu-indicator { image: none; }")
+        theme.notifier.changed.connect(self._restyle)      # a method: disconnected when the ribbon goes
         self.file_menu = QMenu(self)
         self.file_button.setMenu(self.file_menu)
         top.addWidget(self.file_button)

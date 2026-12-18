@@ -1,7 +1,6 @@
 """Main window."""
 from __future__ import annotations
 
-import glob
 import os
 from pathlib import Path
 
@@ -22,22 +21,11 @@ from .event_view import EventSheetView
 from .layout_view import OBJTYPE_MIME, LayoutView
 from .properties import LayerRef, PropertiesView
 from .ribbon import Ribbon, icon
-from . import icons
+from . import folders, icons, theme
 
 ROLE = Qt.UserRole
 APP = "Linstruct"
 WIN_STATE_VERSION = 2   # bump when the default dock layout changes
-
-
-def guess_c2_install() -> str:
-    home = Path.home()
-    cands = [home / "Documents/Projects/Construct/game-archives/Construct 2"]
-    cands += [Path(p) for p in glob.glob(str(home / ".var/app/com.usebottles.bottles/data/bottles/bottles/*/drive_c/Program Files/Construct 2"))]
-    cands += [Path(p) for p in glob.glob(str(home / ".wine*/drive_c/Program Files*/Construct 2"))]
-    for c in cands:
-        if (c / "exporters" / "html5" / "plugins").is_dir():
-            return str(c)
-    return ""
 
 
 FOLDER_ICONS = {"layouts": "view-preview", "events": "text-x-script", "objects": "folder",
@@ -222,7 +210,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.ctx = Context()
         self.settings = QSettings(APP, APP)
-        self.ctx.c2_install = self.settings.value("c2_install", "") or guess_c2_install()
+        self.ctx.c2_install = folders.c2_install(self.settings)
         self.catalog = Catalog.load(self.ctx.c2_install) if self.ctx.c2_install else Catalog()
         self.ctx.catalog = self.catalog
         icons.set_catalog(self.catalog)
@@ -234,6 +222,7 @@ class MainWindow(QMainWindow):
         self.tabs.setMovable(True)
         self.tabs.setDocumentMode(True)
         self.tabs.tabCloseRequested.connect(self._close_tab)
+        theme.notifier.changed.connect(self._theme_changed)
         empty = QLabel("Open a Construct 2 project (.capx or .caproj) from the File menu.")
         empty.setAlignment(Qt.AlignCenter)
         self.setCentralWidget(self.tabs)
@@ -346,7 +335,8 @@ class MainWindow(QMainWindow):
         f.addAction(A("&Run project", lambda: self.preview(debug=False, first_layout=True), "Shift+F5",
                       "media-playback-start", tip="Preview from the first layout"))
         f.addSeparator()
-        f.addAction(A("Construct 2 &folder…", self.pick_install, None, "configure"))
+        f.addAction(A("&Preferences…", self.preferences, "Ctrl+,", "configure", tip="Theme and folders"))
+        f.addAction(A("Construct 2 &folder…", self.pick_install, None, "folder"))
         f.addAction(A("&About Linstruct", self._about, None, "help-about"))
         f.addSeparator()
         f.addAction(A("E&xit", self.close, QKeySequence.Quit))
@@ -378,17 +368,17 @@ class MainWindow(QMainWindow):
                            tip="Preview with the debugger")
         g.big(self.run_act)
         g.big(self.debug_act)
-        g.small(export)
+        g.big(export)
         g = home.group("Insert")
         g.big(A("New object", self._insert_object, "Ctrl+I", "list-add",
                 tip="Insert a new object type (and place it in the current layout)"))
+        g.big(A("Add layer", self._add_layer_here, None, "layer-new", tip="Add a layer above the current one"))
         g.small(A("New layout", lambda: self.actions.new_layout(), None, "view-preview"))
         g.small(A("New event sheet", lambda: self.actions.new_sheet(), None, "text-x-script"))
         g.small(A("New family", lambda: self.actions.new_family(), None, "folder"))
-        g.small(A("Add layer", self._add_layer_here, None, "layer-new"))
         g = home.group("Project")
         g.big(A("Save", self.save, None, "document-save"))
-        g.small(A("Save as…", self.save_as, None, "document-save-as"))
+        g.big(A("Save as…", self.save_as, None, "document-save-as"))
 
         # View
         view = rb.page("View")
@@ -459,7 +449,7 @@ class MainWindow(QMainWindow):
     def open_dialog(self) -> None:
         if not self._maybe_save():
             return
-        start = self.settings.value("last_dir", str(Path.home()))
+        start = folders.projects_dir(self.settings)
         path, _ = QFileDialog.getOpenFileName(self, "Open Construct 2 project", start,
                                               "Construct 2 projects (*.capx *.caproj)")
         if path:
@@ -553,14 +543,35 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{self.ctx.c2.name}{mark} — {self.ctx.proj.path} — {APP}")
 
     def pick_install(self) -> None:
+        if folders.c2_install_locked():
+            QMessageBox.information(self, APP, "The Construct 2 folder is set by your Nix configuration:\n"
+                                    + self.ctx.c2_install)
+            return
         d = QFileDialog.getExistingDirectory(self, "Construct 2 install folder (contains exporters/)",
                                              self.ctx.c2_install or str(Path.home()))
-        if not d:
-            return
+        if d:
+            self.set_install(d)
+
+    def preferences(self) -> None:
+        from .preferences import PreferencesDialog
+        d = PreferencesDialog(self, self.ctx.c2_install)
+        if d.exec() and not folders.c2_install_locked() and d.c2_install() and d.c2_install() != self.ctx.c2_install:
+            self.set_install(d.c2_install())
+
+    def _theme_changed(self, _name: str) -> None:
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if isinstance(w, EventSheetView):
+                w.rebuild()
+            elif hasattr(w, "viewport"):
+                w.scene().update() if hasattr(w, "scene") and w.scene() else None
+                w.viewport().update()
+
+    def set_install(self, d: str) -> bool:
         cat = Catalog.load(d)
         if not cat:
             QMessageBox.warning(self, APP, "No exporters/html5/plugins folder found there.")
-            return
+            return False
         self.settings.setValue("c2_install", d)
         self.ctx.c2_install, self.catalog = d, cat
         self.ctx.catalog = cat
@@ -571,6 +582,7 @@ class MainWindow(QMainWindow):
                 w.catalog = cat
                 w.rebuild()
         self.statusBar().showMessage(f"Loaded {len(cat.plugins)} plugins, {len(cat.behaviors)} behaviors", 5000)
+        return True
 
     # ---- tabs ----
     def _find_tab(self, kind, rel) -> int:
@@ -590,6 +602,7 @@ class MainWindow(QMainWindow):
                 return
             v.selection_changed.connect(self.props.show_target)
             v.menu_hook = self._layout_menu
+            v.double_click_hook = self._layout_double_click
             v.mouse_moved.connect(self._on_mouse)
             v.zoom_changed.connect(self._on_zoom)
             i = self.tabs.addTab(v, icon("view-preview", self), f"{lay.name}")
@@ -911,6 +924,18 @@ class MainWindow(QMainWindow):
         else:
             self.actions.insert_object(folder=folder or ())
 
+    def _layout_double_click(self, v, inst, x: float, y: float) -> None:
+        if inst is None:
+            self.actions.insert_object(v.layout.name, v.current_layer, (x, y))
+            return
+        ot = self.ctx.c2.object_type(inst.type)
+        if ot is not None and ot.animations():
+            self.actions.edit_animations(inst.type)
+        elif ot is not None and ot.el.find("texture") is not None:
+            self.actions.edit_texture(inst.type)
+        else:
+            self.props.show_target(inst)
+
     def _add_layer_here(self) -> None:
         v = self.current_layout_view()
         if v is None:
@@ -1066,9 +1091,8 @@ def main(argv: list[str]) -> int:
     app.setOrganizationName(APP)
     # ties windows to linstruct.desktop (Wayland app id / taskbar icon)
     app.setDesktopFileName("linstruct")
-    if QSettings(APP, APP).value("theme", "dark") == "dark":
-        from .theme import apply_dark
-        apply_dark(app)
+    from .theme import apply_theme
+    apply_theme(app)
     bundled = Path(__file__).resolve().parent.parent / "resources" / "linstruct.svg"
     app.setWindowIcon(QIcon.fromTheme("linstruct", QIcon(str(bundled))))
     w = MainWindow()

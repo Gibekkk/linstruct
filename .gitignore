@@ -7,3 +7,5 @@ c2-reference/
 tests/fixtures/*.capx
 *.bak
 result
+/build/
+*.egg-info/

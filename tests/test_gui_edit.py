@@ -1,5 +1,5 @@
 """GUI for structural editing: ribbon, Projects bar menus, Properties bar editors, dialogs,
-undo across tabs, family icons."""
+undo across tabs, family icons (their plugin's icon)."""
 import os
 import shutil
 import sys
@@ -59,6 +59,8 @@ class GuiEdit(unittest.TestCase):
         self.w.close()
         self.w.deleteLater()
         self.pump()
+        from PySide6.QtCore import QEvent
+        QApplication.sendPostedEvents(None, QEvent.DeferredDelete)      # really delete the window
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def pump(self, n=4):
@@ -83,11 +85,15 @@ class GuiEdit(unittest.TestCase):
         self.pump()
         self.assertEqual(self.w.run_act.text(), "Run layout")
 
-    def test_family_icon_is_the_member_icon(self):
+    def test_family_icon_is_its_plugin_icon(self):
         from linstruct.ui import icons
-        fam = icons.type_pixmap(self.c2, "Buttons", 20).toImage()
-        member = icons.type_pixmap(self.c2, "StartButton", 20).toImage()
-        self.assertEqual(fam, member)
+        fam = self.c2.family("Buttons")
+        icon = icons.type_pixmap(self.c2, "Buttons", 20).toImage()
+        plugin = icons.addon_pixmap("plugin", fam.plugin, 20)
+        if plugin is not None:
+            self.assertEqual(icon, plugin.toImage())     # e.g. a Sprite family shows the Sprite icon
+        # not the first member's own picture
+        self.assertNotEqual(icon, icons.type_pixmap(self.c2, fam.members[0], 20).toImage())
 
     def test_every_tree_item_has_a_menu(self):
         stack = [self.w.tree.topLevelItem(0)]
@@ -328,14 +334,14 @@ class GuiEdit(unittest.TestCase):
 
         menus = []
         v.menu_hook = lambda view, scene_pos, gpos: menus.append(scene_pos)
-        # right-drag pans, in the direction the mouse moves
+        # right-drag pans; the layout follows the mouse (drag right/down: the view goes left/up)
         h0, v0 = hb.value(), vb.value()
         mouse(QEvent.MouseButtonPress, QPoint(100, 100), Qt.RightButton, Qt.RightButton)
         mouse(QEvent.MouseMove, QPoint(130, 120), Qt.NoButton, Qt.RightButton)
         mouse(QEvent.MouseMove, QPoint(160, 140), Qt.NoButton, Qt.RightButton)
         mouse(QEvent.MouseButtonRelease, QPoint(160, 140), Qt.RightButton, Qt.NoButton)
-        self.assertGreater(hb.value(), h0)
-        self.assertGreater(vb.value(), v0)
+        self.assertLess(hb.value(), h0)
+        self.assertLess(vb.value(), v0)
         self.assertEqual(menus, [])                      # a drag doesn't open the menu
         # a right click that doesn't move opens the menu
         mouse(QEvent.MouseButtonPress, QPoint(50, 50), Qt.RightButton, Qt.RightButton)
@@ -351,7 +357,7 @@ class GuiEdit(unittest.TestCase):
         mouse(QEvent.MouseButtonPress, QPoint(200, 150), Qt.LeftButton, Qt.LeftButton)
         mouse(QEvent.MouseMove, QPoint(150, 150), Qt.NoButton, Qt.LeftButton)
         mouse(QEvent.MouseButtonRelease, QPoint(150, 150), Qt.LeftButton, Qt.NoButton)
-        self.assertLess(hb.value(), h1)
+        self.assertGreater(hb.value(), h1)              # dragged left: the view moved right
         self.assertEqual(list(v.scene_.selectedItems()), sel)     # it didn't select or drag anything
         QApplication.sendEvent(self.w.props, QKeyEvent(QEvent.KeyRelease, Qt.Key_Space, Qt.NoModifier, " "))
         self.assertFalse(v._space)
@@ -362,6 +368,105 @@ class GuiEdit(unittest.TestCase):
         mouse(QEvent.MouseButtonRelease, QPoint(160, 100), Qt.MiddleButton, Qt.NoButton)
         self.assertEqual(hb.value(), h2)
         vp.setAttribute(Qt.WA_UnderMouse, False)
+
+
+    def test_double_click_layout_inserts_object_there(self):
+        from unittest import mock
+        self.w.open_layout(self.c2.layout("Level 1"))
+        self.pump()
+        v = self.w.current_layout_view()
+        with mock.patch.object(self.w.actions, "insert_object") as ins:
+            v.double_click_hook(v, None, 123.0, 45.0)
+        ins.assert_called_once_with("Level 1", v.current_layer, (123.0, 45.0))
+        inst = next(i for i in v.layout.all_instances() if i.type == "Player")
+        with mock.patch.object(self.w.actions, "edit_animations") as anim:
+            v.double_click_hook(v, inst, 0, 0)
+        anim.assert_called_once_with("Player")
+        # a real double-click on empty space reaches the hook
+        from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+        calls = []
+        v.double_click_hook = lambda view, i, x, y: calls.append(i)
+        v.resize(400, 300)
+        v.centerOn(-400, -400)                      # outside the layout: nothing under the mouse
+        self.pump()
+        vp = v.viewport()
+        pos = QPoint(20, 20)
+        QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseButtonDblClick, QPointF(pos), QPointF(vp.mapToGlobal(pos)),
+                                               Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        self.assertEqual(calls, [None])
+
+    def test_home_ribbon_buttons_are_big(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QToolButton
+        styles = {b.defaultAction().text().replace("&", ""): b.toolButtonStyle()
+                  for b in self.w.ribbon.findChildren(QToolButton) if b.defaultAction() is not None}
+        for name in ("Export project…", "Add layer", "Save as…", "Save", "Run layout", "New object"):
+            self.assertEqual(styles.get(name), Qt.ToolButtonTextUnderIcon, name)
+
+    def test_themes(self):
+        from PySide6.QtWidgets import QApplication
+        from linstruct.ui import event_view, theme
+        from linstruct.ui.preferences import PreferencesDialog
+        app = QApplication.instance()
+        es = self.c2.event_sheets()[0]
+        self.w.open_sheet(es)
+        self.pump()
+        try:
+            for key, _label in theme.labels():
+                theme.apply_theme(app, key)
+                self.pump()
+                self.assertEqual(theme.current_name, key)
+                self.assertEqual(event_view.C["bg"], theme.event_colors()["bg"])
+                self.assertEqual(app.palette().window().color().name(), theme.P["base"])
+            # Preferences previews live and Cancel puts the old theme back
+            theme.apply_theme(app, "catppuccin-frappe")
+            d = PreferencesDialog(self.w, "")
+            d.theme.setCurrentIndex(d.theme.findData("catppuccin-latte"))
+            self.assertEqual(theme.current_name, "catppuccin-latte")
+            d.reject()
+            self.assertEqual(theme.current_name, "catppuccin-frappe")
+            # OK saves it
+            d = PreferencesDialog(self.w, "")
+            d.theme.setCurrentIndex(d.theme.findData("catppuccin-mocha"))
+            d._accept()
+            self.assertEqual(theme.saved_name(), "catppuccin-mocha")
+        finally:
+            from PySide6.QtCore import QSettings
+            QSettings("Linstruct", "Linstruct").remove("theme")
+            theme.apply_theme(app, theme.DEFAULT)
+
+    def test_declared_folders_fall_back_when_missing(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from PySide6.QtCore import QSettings
+        from linstruct.ui import folders, theme
+        s = QSettings("Linstruct", "Linstruct")
+        s.remove("projects_dir")
+        with tempfile.TemporaryDirectory() as d:
+            fake = os.path.join(d, "c2")
+            os.makedirs(os.path.join(fake, "exporters", "html5", "plugins"))
+            with mock.patch.dict(os.environ, {"LINSTRUCT_C2_INSTALL": fake, "LINSTRUCT_PROJECTS_DIR": d,
+                                              "LINSTRUCT_THEME": "catppuccin-latte"}):
+                self.assertEqual(folders.c2_install(s), fake)
+                self.assertTrue(folders.c2_install_locked())
+                self.assertEqual(folders.projects_dir(s), d)
+                self.assertEqual(theme.saved_name(), "catppuccin-latte")
+                self.assertTrue(theme.theme_locked())
+            # set but missing: the usual behaviour
+            with mock.patch.dict(os.environ, {"LINSTRUCT_C2_INSTALL": os.path.join(d, "nope"),
+                                              "LINSTRUCT_PROJECTS_DIR": os.path.join(d, "nope"),
+                                              "LINSTRUCT_THEME": "no-such-theme"}):
+                s.setValue("c2_install", fake)
+                self.assertEqual(folders.c2_install(s), fake)          # from Preferences
+                self.assertFalse(folders.c2_install_locked())
+                s.setValue("last_dir", d)
+                self.assertEqual(folders.projects_dir(s), d)           # the last folder used
+                self.assertFalse(theme.theme_locked())
+            s.remove("c2_install")
+            s.remove("last_dir")
 
 
 if __name__ == "__main__":

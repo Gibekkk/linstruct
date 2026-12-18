@@ -34,13 +34,14 @@ from . import icons
 ROLE = Qt.UserRole
 CLIP_MIME = "application/x-linstruct-events"
 
-# ---- look (dark, Construct 2 proportions) -------------------------------------------------------
+# ---- look (Construct 2 proportions; colours come from the theme, see theme.event_colors) --------------
 C = {
     "bg": "#1d1f22", "cond": "#2c2f33", "act": "#272a2e", "border": "#3d4147", "num_bg": "#222427",
     "num_fg": "#8b9099", "text": "#dde1e6", "dim": "#80868f", "sel": "#2e5f93", "sel_row": "#3a73b0",
     "hover": "#34383d", "group": "#34475f", "group_off": "#3b3d40", "group_fg": "#eaf0f8",
     "comment": "#4a4530", "comment_fg": "#f1e6b2", "comment_border": "#6c6542", "var": "#262c33",
     "link": "#72aee8", "str": "#e7b878", "drop": "#f0a030", "strip": "#3a3f46", "or": "#c792ea",
+    "red": "#d05050", "desc": "#aab4c2", "icon_backdrop": "#4a5058", "toggle": "#aeb4bc",
 }
 NUM_W = 34
 INDENT = 18
@@ -320,7 +321,7 @@ class EventSheetView(QAbstractScrollArea):
         v = param_display(pd, raw)
         if pd is not None and pd.kind == "key":
             v = raw.split("(", 1)[-1].rstrip(")") if "(" in raw else raw
-            return f'<span style="background:#3a3f46">&nbsp;{html.escape(v)}&nbsp;</span>'
+            return f'<span style="background:{C["strip"]}">&nbsp;{html.escape(v)}&nbsp;</span>'
         if v.startswith('"') and v.endswith('"') and len(v) >= 2:
             return f'<span style="color:{C["str"]}">{html.escape(v)}</span>'
         return html.escape(v)
@@ -407,8 +408,8 @@ class EventSheetView(QAbstractScrollArea):
             title = html.escape(n.el.get("title", ""))
             desc = n.el.get("description", "")
             off = n.el.get("inactive") == "1"
-            txt = f"<b>{title}</b>" + (f'&nbsp;&nbsp;<span style="color:#aab4c2">{html.escape(desc)}</span>' if desc else "") + \
-                (' &nbsp;<i style="color:#9aa0a6">(inactive)</i>' if off else "")
+            txt = f"<b>{title}</b>" + (f'&nbsp;&nbsp;<span style="color:{C["desc"]}">{html.escape(desc)}</span>' if desc else "") + \
+                (f' &nbsp;<i style="color:{C["dim"]}">(inactive)</i>' if off else "")
             n.doc = self._doc(id(n.el), txt, W - x0 - 30, C["group_fg"])
             h = max(rh + 4, n.doc.size().height() + 8)
             n.rect = QRectF(x0, y, W - x0, h)
@@ -522,7 +523,7 @@ class EventSheetView(QAbstractScrollArea):
             p.setFont(self.tfont)
             p.drawText(QRectF(0, r.top(), NUM_W - 4, self.row_h), Qt.AlignRight | Qt.AlignVCenter, str(n.number))
             if disabled:
-                p.setPen(QPen(QColor("#d05050"), 1.5))
+                p.setPen(QPen(QColor(C["red"]), 1.5))
                 p.drawLine(QPointF(r.left(), r.center().y()), QPointF(W, r.center().y()))
         elif n.kind == "group":
             off = n.el.get("inactive") == "1"
@@ -561,7 +562,7 @@ class EventSheetView(QAbstractScrollArea):
         t = n.toggle
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#aeb4bc"))
+        p.setBrush(QColor(C["toggle"]))
         from PySide6.QtGui import QPolygonF
         if n.collapsed:
             poly = QPolygonF([QPointF(t.left() + 2, t.top()), QPointF(t.right(), t.center().y()), QPointF(t.left() + 2, t.bottom())])
@@ -589,7 +590,7 @@ class EventSheetView(QAbstractScrollArea):
         iy = int(r.top() + (self.row_h - ICON) / 2)
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#4a5058"))     # light backdrop: dark plugin icons stay readable
+        p.setBrush(QColor(C["icon_backdrop"]))     # backdrop: dark plugin icons stay readable
         p.drawRoundedRect(QRectF(x - 1.5, iy - 1.5, ICON + 3, ICON + 3), 3, 3)
         p.setBrush(Qt.NoBrush)
         p.setRenderHint(QPainter.Antialiasing, False)
@@ -606,7 +607,7 @@ class EventSheetView(QAbstractScrollArea):
         row.doc.drawContents(_at(p, tx, r.top() + 3))
         p.restore()
         if rd:
-            p.setPen(QPen(QColor("#d05050"), 1.2))
+            p.setPen(QPen(QColor(C["red"]), 1.2))
             p.drawLine(QPointF(r.left() + 2, r.center().y()), QPointF(r.right() - 2, r.center().y()))
             p.setOpacity(1.0)
         if row.or_after:

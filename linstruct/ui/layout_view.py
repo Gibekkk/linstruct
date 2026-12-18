@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QGraph
                                QGraphicsView, QLineEdit, QMessageBox, QPlainTextEdit, QTextEdit)
 
 from ..model.c2 import Instance, Layout, ObjectType, fmt_num
+from . import theme
 from ..model.xmlio import child_text, set_child_text
 from .context import Context, InsertElement, RemoveElement, SetText
 
@@ -236,7 +237,7 @@ class LayoutScene(QGraphicsScene):
 
     def drawBackground(self, p: QPainter, rect: QRectF) -> None:
         lay = self.view.layout
-        p.fillRect(rect, QColor(160, 160, 160))
+        p.fillRect(rect, QColor(theme.P.get("layout_outside", "#a0a0a0")))
         w, h = lay.size
         layers = lay.layers()
         bg = QColor(255, 255, 255)
@@ -246,7 +247,7 @@ class LayoutScene(QGraphicsScene):
                 break
         p.fillRect(QRectF(0, 0, w, h), bg)
         ww, wh = self.view.ctx.c2.window_size
-        p.setPen(QPen(QColor(90, 90, 90), 0, Qt.DashLine))
+        p.setPen(QPen(QColor(theme.P.get("window_rect", "#5a5a5a")), 0, Qt.DashLine))
         p.drawRect(QRectF(0, 0, ww, wh))
 
     def drawForeground(self, p: QPainter, rect: QRectF) -> None:
@@ -556,8 +557,8 @@ class LayoutView(QGraphicsView):
         e.accept()
 
     # ---- panning: right-drag, or Space + left-drag ------------------------------------------------------
-    # The view moves the way the mouse moves (drag right to see what's further right).  A right
-    # click that doesn't move opens the context menu as usual.
+    # The layout follows the mouse, like dragging a sheet of paper (drag left and the view moves
+    # right).  A right click that doesn't move opens the context menu as usual.
 
     def _start_pan(self, pos) -> None:
         self._pan_from = pos
@@ -614,8 +615,8 @@ class LayoutView(QGraphicsView):
             d = p - self._pan_from
             self._pan_from = p
             hb, vb = self.horizontalScrollBar(), self.verticalScrollBar()
-            hb.setValue(hb.value() + d.x())
-            vb.setValue(vb.value() + d.y())
+            hb.setValue(hb.value() - d.x())
+            vb.setValue(vb.value() - d.y())
             e.accept()
             return
         super().mouseMoveEvent(e)
@@ -636,6 +637,21 @@ class LayoutView(QGraphicsView):
             e.accept()
             return
         super().mouseReleaseEvent(e)
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        """Double-click empty space: Insert New Object there; an instance: edit its image."""
+        hook = getattr(self, "double_click_hook", None)
+        if e.button() != Qt.LeftButton or self._space or hook is None:
+            return super().mouseDoubleClickEvent(e)
+        p = e.position().toPoint()
+        it = self.itemAt(p)
+        while it is not None and not isinstance(it, InstanceItem):
+            it = it.parentItem()
+        if isinstance(it, InstanceItem) and not it.flags() & QGraphicsItem.ItemIsSelectable:
+            it = None                        # on a locked layer: like empty space
+        sp = self.mapToScene(p)
+        e.accept()
+        hook(self, it.inst if isinstance(it, InstanceItem) else None, sp.x(), sp.y())
 
     def keyPressEvent(self, e) -> None:
         if e.key() == Qt.Key_Delete:

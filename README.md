@@ -19,7 +19,7 @@ Construct 2 without conversion.
 
 ## Status
 
-Early (v0.5), but usable: it has been tested round-tripping real Construct 2
+Early (v0.6), but usable: it has been tested round-tripping real Construct 2
 projects byte for byte, and with a Construct 2 install available it can
 preview, debug and export (HTML5) games using Construct 2's own runtime. Always
 keep backups of your projects (Linstruct also keeps a `.bak` of every file it
@@ -35,7 +35,9 @@ overwrites).
 - `.capx` saves are atomic (write, verify, then replace) and keep the previous
   file as `<name>.capx.bak`.
 
-**Construct 2 style workspace** (dark theme)
+**Construct 2 style workspace**
+- Themes (File ▸ Preferences): Catppuccin Frappé (the default, a soft dark),
+  Macchiato, Mocha and Latte (light), or the original Linstruct dark.
 - Ribbon with File menu, Home (clipboard, undo, preview and export, insert,
   save), View and Events tabs.
 - Properties bar on the left; Projects, Objects and Layers bars on the right;
@@ -64,9 +66,10 @@ overwrites).
 - Remembers the editor state Construct 2 saved: hidden and locked layers,
   active layer, grid size, snap to grid, show grid (toggle in View).
 - Ctrl+wheel zooms at the cursor, Shift+wheel scrolls sideways; right-drag or
-  hold Space and left-drag to move around the layout (it moves the way the
-  mouse moves; a right click without dragging opens the menu); zoom to fit,
-  100 %.
+  hold Space and left-drag to move around the layout (the layout follows the
+  mouse; a right click without dragging opens the menu); zoom to fit, 100 %.
+- Double-click empty space to insert a new object there; double-click an
+  instance to edit its animations or image.
 - Copy, cut and paste instances (pasted at the mouse, on the current layer).
 
 **Editing the project** (all from the Projects bar's right-click menus, the
@@ -156,6 +159,25 @@ inputs.linstruct.packages.${system}.default
 The package installs a "Linstruct" menu entry. The test suite runs during the
 build.
 
+With Home Manager you can also set Linstruct's folders and theme
+declaratively. Every option is optional (`null` by default); a folder that is
+set but doesn't exist is ignored, and Linstruct falls back to its normal
+behaviour (Preferences, then auto-detection / the last folder used). Options
+set here are shown, but can't be changed, in Preferences.
+
+```nix
+imports = [ inputs.linstruct.homeManagerModules.default ];
+programs.linstruct = {
+  enable = true;                                  # installs the package
+  c2Install = "/home/me/Construct 2";             # folder containing exporters/
+  projectsDir = "/home/me/Games";                 # where Open project starts
+  theme = "catppuccin-frappe";                    # -macchiato, -mocha, -latte, classic-dark
+};
+```
+
+Without the module, the same settings are environment variables:
+`LINSTRUCT_C2_INSTALL`, `LINSTRUCT_PROJECTS_DIR` and `LINSTRUCT_THEME`.
+
 ### Any Linux (Python 3.11+)
 
 ```sh
@@ -180,7 +202,7 @@ update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share
 ### Your Construct 2 folder (recommended)
 
 Point Linstruct at a Construct 2 installation folder (the one that contains
-`exporters/html5`): **File ▸ Construct 2 folder**. A Windows install copied
+`exporters/html5`): **File ▸ Preferences** (or **File ▸ Construct 2 folder**). A Windows install copied
 over, or one inside a Wine/Bottles prefix, both work. Linstruct also looks in
 common places automatically. It is used for plugin icons and conditions/actions,
 condition/action descriptions (`languages/en-US.xml`), and for preview and

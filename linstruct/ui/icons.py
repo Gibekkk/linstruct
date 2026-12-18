@@ -92,8 +92,8 @@ def system_pixmap(size: int = 16) -> QPixmap:
 
 
 def type_pixmap(c2, name: str, size: int = 16) -> QPixmap:
-    """Icon for an object type, family or System. A family shows its first member's icon,
-    exactly like Construct 2 (the plugin icon when it has no members)."""
+    """Icon for an object type, family or System. An object type shows its image (or its plugin's
+    icon); a family shows its plugin's icon (a Sprite family looks like the Sprite object)."""
     if name == "System":
         return system_pixmap(size)
     key = (id(c2), name, size)
@@ -103,8 +103,6 @@ def type_pixmap(c2, name: str, size: int = 16) -> QPixmap:
     ot = c2.object_type(name) if c2 is not None else None
     fam = None if ot is not None or c2 is None else c2.family(name)
     src = ot
-    if fam is not None and fam.members:
-        src = c2.object_type(fam.members[0])
     if src is not None:
         try:
             data = src.preview_image()
@@ -118,7 +116,10 @@ def type_pixmap(c2, name: str, size: int = 16) -> QPixmap:
                 p = QPainter(pm)
                 p.drawImage((size - img.width()) // 2, (size - img.height()) // 2, img)
                 p.end()
-    plugin = (ot.plugin if ot is not None else (fam.plugin if fam is not None else "")) or "?"
+    plugin = (ot.plugin if ot is not None else (fam.plugin if fam is not None else "")) or ""
+    if not plugin and fam is not None and fam.members and c2.object_type(fam.members[0]) is not None:
+        plugin = c2.object_type(fam.members[0]).plugin
+    plugin = plugin or "?"
     if pm is None:
         ap = addon_pixmap("plugin", plugin, size)
         if ap is not None:

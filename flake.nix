@@ -12,7 +12,7 @@
       packages = forAll (pkgs: rec {
         linstruct = pkgs.python3Packages.buildPythonApplication {
           pname = "linstruct";
-          version = "0.5.0";
+          version = "0.6.0";
           src = ./.;
           pyproject = true;
           build-system = [ pkgs.python3Packages.setuptools ];
@@ -50,6 +50,10 @@
         };
         default = linstruct;
       });
+
+      # programs.linstruct for Home Manager (folders and theme, all optional): see nix/hm-module.nix
+      homeManagerModules.default = import ./nix/hm-module.nix self;
+      homeManagerModules.linstruct = self.homeManagerModules.default;
 
       apps = forAll (pkgs: {
         default = { type = "app"; program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.linstruct}/bin/linstruct"; };
