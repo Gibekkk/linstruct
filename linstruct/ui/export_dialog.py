@@ -1,8 +1,6 @@
 """Export project dialog (HTML5 website), modelled on Construct 2's export wizard."""
 from __future__ import annotations
 
-from pathlib import Path
-
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout)
@@ -21,10 +19,9 @@ class ExportDialog(QDialog):
         v.addWidget(head)
 
         row = QHBoxLayout()
-        stem = Path(project_path).stem
-        default = str(Path(s.value("export_dir", str(Path(project_path).parent))) / f"{stem}-html5") \
-            if not s.value("export_dir") else s.value("export_dir")
-        self.folder = QLineEdit(default)
+        from . import folders
+        self.project_path = project_path
+        self.folder = QLineEdit(folders.export_target(s, project_path))
         browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse)
         row.addWidget(QLabel("Export to folder:"))
@@ -69,7 +66,8 @@ class ExportDialog(QDialog):
         if not self.folder.text().strip():
             return
         s = QSettings("Linstruct", "Linstruct")
-        s.setValue("export_dir", self.folder.text().strip())
+        from . import folders
+        folders.remember_export_target(s, self.project_path, self.folder.text().strip())
         s.setValue("export_spritesheets", "true" if self.sheets.isChecked() else "false")
         if self.minify.isEnabled():
             s.setValue("export_minify", "true" if self.minify.isChecked() else "false")

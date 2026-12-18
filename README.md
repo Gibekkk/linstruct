@@ -39,6 +39,8 @@ overwrites).
 **Construct 2 style workspace**
 - Themes (File ▸ Preferences): Catppuccin Frappé (the default, a soft dark),
   Macchiato, Mocha and Latte (light), or the original Linstruct dark.
+- Preferences also sets the folder Open project starts in and the folder
+  Export project exports to.
 - Ribbon with File menu, Home (clipboard, undo, preview and export, insert,
   save), View and Events tabs.
 - Properties bar on the left; Projects, Objects and Layers bars on the right;
@@ -175,6 +177,7 @@ programs.linstruct = {
   enable = true;                                   # installs Linstruct
   c2ImportFrom = "/path/to/Construct 2";           # or a .zip of it; see below
   projectsDir = "/path/to/my/games";               # where Open project starts
+  exportDir = "/path/to/exports";                  # where Export project puts <project>-html5
   theme = "catppuccin-frappe";                     # -macchiato, -mocha, -latte, classic-dark
 };
 ```
@@ -184,6 +187,7 @@ programs.linstruct = {
 | `c2ImportFrom` | Imports Construct 2's files from this folder or `.zip` when Linstruct starts, and again whenever the source changes ([why](#construct-2s-files)). | Nothing is imported automatically; the copy you already have is kept. |
 | `c2Install` | Uses this Construct 2 folder directly instead of a copy. It has to stay there, and it overrides everything else. | Preferences, then the imported copy, then the usual places. |
 | `projectsDir` | The folder Open project starts in. | Preferences, then the last folder used, then home. |
+| `exportDir` | The folder Export project exports into, each project in its own `<project name>-html5` subfolder. A project you've exported before keeps the folder you used last time. | Preferences, then the folder the project file is in. |
 | `theme` | The colour theme. | Preferences (Catppuccin Frappé until you pick one). |
 
 You only need one of `c2ImportFrom` and `c2Install`; `c2ImportFrom` is the
@@ -191,8 +195,8 @@ better choice because Linstruct keeps working after the original folder is
 gone.
 
 Without the module, the same settings are environment variables:
-`LINSTRUCT_C2_IMPORT`, `LINSTRUCT_C2_INSTALL`, `LINSTRUCT_PROJECTS_DIR` and
-`LINSTRUCT_THEME`.
+`LINSTRUCT_C2_IMPORT`, `LINSTRUCT_C2_INSTALL`, `LINSTRUCT_PROJECTS_DIR`,
+`LINSTRUCT_EXPORT_DIR` and `LINSTRUCT_THEME`.
 
 ### Any Linux (Python 3.11+)
 

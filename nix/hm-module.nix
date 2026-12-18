@@ -16,13 +16,14 @@
 #       enable = true;
 #       c2ImportFrom = "/path/to/Construct 2";   # or a .zip of that folder; copied once, see below
 #       projectsDir = "/path/to/my/games";       # where "Open project" starts
+#       exportDir = "/path/to/exports";          # where "Export project" puts <project>-html5
 #       theme = "catppuccin-frappe";
 #     };
 #   }
 #
 # How it works: the settings are passed to Linstruct as environment variables by a small wrapper
 # around the `linstruct` command (LINSTRUCT_C2_IMPORT, LINSTRUCT_C2_INSTALL, LINSTRUCT_PROJECTS_DIR,
-# LINSTRUCT_THEME). Without Home Manager you can set the same variables yourself.
+# LINSTRUCT_EXPORT_DIR, LINSTRUCT_THEME). Without Home Manager you can set the same variables yourself.
 self:
 { config, lib, pkgs, ... }:
 let
@@ -36,6 +37,7 @@ let
     LINSTRUCT_C2_IMPORT = cfg.c2ImportFrom;
     LINSTRUCT_C2_INSTALL = cfg.c2Install;
     LINSTRUCT_PROJECTS_DIR = cfg.projectsDir;
+    LINSTRUCT_EXPORT_DIR = cfg.exportDir;
     LINSTRUCT_THEME = cfg.theme;
   };
   setArgs = lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "--set ${k} ${lib.escapeShellArg v}") env);
@@ -103,6 +105,18 @@ in
         Folder the "Open project" dialog starts in.
         null, or a folder that doesn't exist: the folder chosen in Preferences, then the last folder a
         project was opened from, then your home folder.
+      '';
+    };
+
+    exportDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/home/me/Games/exports";
+      description = ''
+        Folder "Export project" exports into: each project goes to its own <project name>-html5
+        subfolder. A project that was exported before keeps its last export folder.
+        null, or a folder that doesn't exist: the folder chosen in Preferences, then the folder the
+        project file is in.
       '';
     };
 

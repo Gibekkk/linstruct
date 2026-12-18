@@ -7,12 +7,15 @@ Construct 2 folder, first match wins:
   4. a guess: the usual places Construct 2 ends up on Linux (below).
 Projects folder (where Open project starts): $LINSTRUCT_PROJECTS_DIR, then Preferences, then the
 last folder used, then the home folder.
+Export folder (Export project suggests <folder>/<project name>-html5): the folder this project was
+last exported to; otherwise $LINSTRUCT_EXPORT_DIR, then Preferences, then the project's own folder.
 
 A folder that is set but doesn't exist is skipped, so Linstruct falls back to the next rule.
 Nothing here is specific to one person's machine: the guesses are generic locations only."""
 from __future__ import annotations
 
 import glob
+import hashlib
 import os
 from pathlib import Path
 
@@ -20,6 +23,7 @@ from .. import c2import
 
 ENV_C2 = "LINSTRUCT_C2_INSTALL"
 ENV_PROJECTS = "LINSTRUCT_PROJECTS_DIR"
+ENV_EXPORTS = "LINSTRUCT_EXPORT_DIR"
 
 
 def is_c2_install(d: str | Path) -> bool:
@@ -88,3 +92,32 @@ def projects_dir(settings) -> str:
         if d and os.path.isdir(d):
             return d
     return str(Path.home())
+
+
+def export_dir_locked() -> bool:
+    return bool(declared(ENV_EXPORTS))
+
+
+def exports_dir(settings, project_path: str) -> str:
+    """The folder exports go into (each project in its own <name>-html5 subfolder)."""
+    for d in (declared(ENV_EXPORTS), settings.value("exports_dir", "") or ""):
+        if d and os.path.isdir(d):
+            return d
+    return str(Path(project_path).parent)
+
+
+def _project_key(project_path: str) -> str:
+    return "export_target/" + hashlib.sha1(str(Path(project_path).resolve()).encode()).hexdigest()[:16]
+
+
+def export_target(settings, project_path: str) -> str:
+    """Folder the Export dialog suggests for this project: where it was exported last time (if that
+    folder's parent still exists), else <export folder>/<project name>-html5."""
+    last = settings.value(_project_key(project_path), "") or ""
+    if last and os.path.isdir(os.path.dirname(last.rstrip("/")) or "/"):
+        return last
+    return str(Path(exports_dir(settings, project_path)) / f"{Path(project_path).stem}-html5")
+
+
+def remember_export_target(settings, project_path: str, out_dir: str) -> None:
+    settings.setValue(_project_key(project_path), out_dir)

@@ -492,6 +492,55 @@ class GuiEdit(unittest.TestCase):
             else:
                 self.w.settings.remove("c2_install")
 
+    def test_export_folder(self):
+        from unittest import mock
+        from PySide6.QtCore import QSettings
+        from linstruct.ui import folders
+        from linstruct.ui.export_dialog import ExportDialog
+        from linstruct.ui.preferences import PreferencesDialog
+        s = QSettings("Linstruct", "Linstruct")
+        proj = str(self.tmp / "r.capx")
+        exports = self.tmp / "exports"
+        exports.mkdir()
+        try:
+            s.remove("exports_dir")
+            s.remove(folders._project_key(proj))
+            os.environ.pop(folders.ENV_EXPORTS, None)
+            # nothing set: next to the project
+            self.assertEqual(folders.export_target(s, proj), str(self.tmp / "r-html5"))
+            # Preferences: "Export projects to"
+            p = PreferencesDialog(self.w, self.w.ctx.c2_install)
+            p.exports.setText(str(exports))
+            p._accept()
+            self.assertEqual(s.value("exports_dir"), str(exports))
+            d = ExportDialog(self.w, proj, False)
+            self.assertEqual(d.folder.text(), str(exports / "r-html5"))
+            # after exporting somewhere else, this project keeps that folder; others don't
+            d.folder.setText(str(self.tmp / "custom"))
+            d._accept()
+            self.assertEqual(folders.export_target(s, proj), str(self.tmp / "custom"))
+            self.assertEqual(folders.export_target(s, str(self.tmp / "other.capx")), str(exports / "other-html5"))
+            # Nix exportDir wins over Preferences and locks the row; a missing one is ignored
+            nix = self.tmp / "nix-exports"
+            nix.mkdir()
+            with mock.patch.dict(os.environ, {folders.ENV_EXPORTS: str(nix)}):
+                self.assertEqual(folders.export_target(s, str(self.tmp / "b.capx")), str(nix / "b-html5"))
+                p2 = PreferencesDialog(self.w, self.w.ctx.c2_install)
+                self.assertFalse(p2.exports.isEnabled() and p2.exports.parentWidget().isEnabled())
+                p2.reject()
+            with mock.patch.dict(os.environ, {folders.ENV_EXPORTS: str(self.tmp / "gone")}):
+                self.assertEqual(folders.export_target(s, str(self.tmp / "b.capx")), str(exports / "b-html5"))
+            # a bad folder is refused
+            p3 = PreferencesDialog(self.w, self.w.ctx.c2_install)
+            p3.exports.setText(str(self.tmp / "nope"))
+            p3._accept()
+            self.assertIn("export folder", p3.err.text())
+            p3.reject()
+        finally:
+            s.remove("exports_dir")
+            s.remove(folders._project_key(proj))
+            s.remove("theme")
+
     def test_declared_folders_fall_back_when_missing(self):
         import os
         import tempfile

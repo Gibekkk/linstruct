@@ -55,8 +55,15 @@ class PreferencesDialog(QDialog):
 
         self.projects = QLineEdit(folders.declared(folders.ENV_PROJECTS) or self.s.value("projects_dir", "") or "")
         self.projects.setPlaceholderText("Empty: the last folder you opened a project from")
-        form.addRow("Projects folder:", self._with_note(self._browse_row(self.projects, "Projects folder"),
-                                                        folders.projects_dir_locked(), self.projects))
+        form.addRow("Open projects from:", self._with_note(self._browse_row(self.projects, "Projects folder"),
+                                                           folders.projects_dir_locked(), self.projects))
+
+        self.exports = QLineEdit(folders.declared(folders.ENV_EXPORTS) or self.s.value("exports_dir", "") or "")
+        self.exports.setPlaceholderText("Empty: next to the project file")
+        self.exports.setToolTip("Export project suggests <this folder>/<project name>-html5. A project you have "
+                                "exported before keeps going to the folder you used last time.")
+        form.addRow("Export projects to:", self._with_note(self._browse_row(self.exports, "Export folder"),
+                                                           folders.export_dir_locked(), self.exports))
 
         self.err = QLabel()
         self.err.setStyleSheet(f"color: {theme.P.get('red', '#e06c6c')};")
@@ -129,6 +136,12 @@ class PreferencesDialog(QDialog):
         if proj and not folders.projects_dir_locked() and not Path(proj).expanduser().is_dir():
             self.err.setText("The projects folder doesn't exist.")
             return
+        exp = self.exports.text().strip()
+        if exp and not folders.export_dir_locked() and not Path(exp).expanduser().is_dir():
+            self.err.setText("The export folder doesn't exist.")
+            return
+        if not folders.export_dir_locked():
+            self.s.setValue("exports_dir", str(Path(exp).expanduser()) if exp else "")
         if not theme.theme_locked():
             self.s.setValue("theme", self.theme.currentData())
         if not folders.projects_dir_locked():
