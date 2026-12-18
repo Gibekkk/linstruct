@@ -247,6 +247,20 @@ tests/             unit, GUI and round-trip tests; synthetic fixtures
 Contributions and bug reports are welcome. If a project doesn't round-trip
 cleanly, an issue with the affected XML file (or a minimal project) helps most.
 
+## Credits
+
+- **Construct 2** — the editor, its project format, the HTML5 game runtime,
+  plugins, behaviors, effects and export templates — is made by
+  **[Scirra Ltd](https://www.scirra.com)**. All credit for Construct 2 and the
+  games it runs goes to them; "Construct" is their trademark.
+- Linstruct is only a native Linux editor for Construct 2 projects. Games still
+  run on Scirra's runtime, which Linstruct loads from your own Construct 2
+  installation; it is not part of Linstruct and is covered by Scirra's licence.
+- Preview/export can also use, from your Construct 2 installation, Google's
+  [Closure Compiler](https://github.com/google/closure-compiler) (Apache 2.0)
+  and [jQuery](https://jquery.com) (MIT).
+- Themes use the [Catppuccin](https://catppuccin.com) palette (MIT).
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) — for Linstruct's own code only.
